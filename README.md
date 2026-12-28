@@ -2,6 +2,10 @@
 
 **Galo Nicolas Piepoli Thierry**
 
+[Descargar la última versión para Windows y Linux](https://github.com/galopiepoli/adventure-island-DELUXE/releases/latest)
+
+![Portada, Boss Rush, editor y juego panorámico](docs/deluxe.png)
+
 Derivación para Windows y Linux del [port en C++ de Adventure Island Classic](https://github.com/galopiepoli/Adventure-Island-Nes-C-). Conserva el motor PAL y añade una portada, menús en español, un taller de niveles, Boss Rush y tres partidas de campaña.
 
 ## Novedades
