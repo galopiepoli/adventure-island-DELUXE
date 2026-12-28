@@ -1,3 +1,4 @@
+.DEFAULT_GOAL := all
 CXX ?= g++
 BUILD ?= build
 CXXFLAGS ?= -O2
@@ -11,29 +12,36 @@ CPPFLAGS += -DISLAND_REFERENCE
 else
 CORE += $(BUILD)/generated/Island.o
 endif
-all: $(BUILD)/AdventureIsland$(EXE)
+GUI = $(patsubst %.cpp,$(BUILD)/%.o,$(wildcard third_party/imgui/*.cpp third_party/imgui/backends/*.cpp))
+$(GUI) $(BUILD)/src/Play.o: CPPFLAGS += -Ithird_party/imgui -Ithird_party/imgui/backends $(SDL_CFLAGS)
+all: $(BUILD)/AdventureIslandDeluxe$(EXE)
 
-generated/Island.cpp:
+generated/Island.cpp: tools/translate.py
 	@test -n "$(ROM_PATH)" || (echo 'Define ROM_PATH con la ruta de la ROM europea.'; exit 1)
 	python3 tools/translate.py "$(ROM_PATH)"
-$(CORE) $(BUILD)/src/Play.o $(BUILD)/tests/Compare.o: generated/Island.cpp
-$(BUILD)/AdventureIsland$(EXE): $(CORE) $(BUILD)/src/Play.o
+$(CORE) $(BUILD)/src/Play.o $(BUILD)/tests/Deluxe.o $(BUILD)/tests/Compare.o: generated/Island.cpp
+$(BUILD)/AdventureIslandDeluxe$(EXE): $(CORE) $(BUILD)/src/Play.o $(GUI)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(SDL_LIBS)
+	cp -R assets $(@D)/
+$(BUILD)/test-deluxe: $(CORE) $(BUILD)/tests/Deluxe.o
+	$(CXX) $(LDFLAGS) -o $@ $^
 $(BUILD)/test$(EXE): $(CORE) $(BUILD)/tests/Compare.o
 	$(CXX) $(LDFLAGS) -o $@ $^
-$(BUILD)/src/Play.o: CPPFLAGS += $(SDL_CFLAGS)
+
 $(BUILD)/%.o: %.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 -include $(wildcard $(BUILD)/*/*.d)
 
-.PHONY: all check check-all check-sdl windows
+.PHONY: all check-deluxe check check-all check-sdl windows
 check check-all:
 	$(MAKE) BUILD=build REFERENCE=0 build/test
 	$(MAKE) BUILD=ref REFERENCE=1 ref/test
 	python3 tests/verify.py $(if $(filter check-all,$@),--all)
+check-deluxe: $(BUILD)/test-deluxe
+	$(BUILD)/test-deluxe
 check-sdl: all
-	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy $(BUILD)/AdventureIsland$(EXE) --test
+	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy $(BUILD)/AdventureIslandDeluxe$(EXE) --test
 # Point SDL_ROOT at the x86_64-w64-mingw32 folder of the SDL2 development archive.
 WIN_CXX ?= x86_64-w64-mingw32-g++
 windows:

@@ -1,1 +1,35 @@
-Consulta README.md para compilar y jugar. El proyecto requiere una copia propia de Adventure Island Classic (Europe).nes durante la compilación y la ejecución.
+ADVENTURE ISLAND DELUXE
+Galo Nicolas Piepoli Thierry
+
+Extraé el paquete entero. Conservá la carpeta assets junto al ejecutable.
+Necesitás una copia propia de Adventure Island Classic (Europe).nes sin modificar.
+La ROM se selecciona al abrir el juego. No está incluida.
+
+Windows x64
+Abrí AdventureIslandDeluxe.exe y elegí la ROM. Dejá SDL2.dll junto al ejecutable.
+
+Linux x64
+Necesitás SDL2 y las bibliotecas de ejecución de C++.
+En una terminal dentro de la carpeta extraída, ejecutá
+./AdventureIslandDeluxe "/ruta/Adventure Island Classic (Europe).nes"
+Si hace falta, usá chmod +x AdventureIslandDeluxe.
+
+CONTROLES
+Flechas para moverte, X para saltar y Z para correr o atacar.
+Enter equivale a Start y Tab a Select. P o Esc abre el menú y F11 alterna
+pantalla completa. Ajustá el teclado o joystick en Deluxe Settings.
+
+PARTIDAS
+Elegí una de las tres ranuras. Al superar una fase se guarda el progreso.
+Al volver, empezás desde el principio de la fase siguiente. Cerrar a mitad
+de una fase conserva el último guardado. Superá 8-4 en la campaña principal
+para desbloquear el selector en el título.
+
+TALLER
+Arrastrá ejemplos/Dos-islas.aic a la ventana del título o del editor.
+Elegí una pieza u objeto, colocá con clic izquierdo y borrá con el derecho.
+En Archivos podés importar, exportar y copiar la ruta de tus creaciones.
+Los ejemplos son editables. Sendero.ail es la primera fase de Dos-islas.aic.
+
+Consultá README.md para conocer los modos, el formato de imagen,
+el almacenamiento, los límites del taller y las pruebas realizadas.

@@ -111,7 +111,11 @@ with (out/'Island.cpp').open('w') as f, (out/'listing.txt').open('w') as listing
             if p in names: emit('    // '+names[p])
             param = f', 0x{arg:02X}' if n>1 else ''
             print(f'{p:04X}  {prg[p:p+n].hex(" "):<9} {op:7} {mode:7}'+(f' ${arg:02X}' if n>1 else ''),file=listing)
-            emit(f'    case 0x{p:04X}: {label(op,mode)}(0x{p+n:04X}{param});')
+            emit(f'    case 0x{p:04X}:')
+            if p in (0x8071,0x809a,0x811c,0x8135,0x8154,0x819c,0x8872,0x893e,
+                     0xc0bf,0xBC41,0x824c,0x99de,0x9bd7,0x9a66,0x8cf0,0x80a4,0x80c4,0x89ea):
+                emit(f'        if (onSite) {{ onSite(gameContext,pc,a,x,y,pc); if(pc!=0x{p:04X}) return; }}')
+            emit(f'        {label(op,mode)}(0x{p+n:04X}{param});')
             if mode in ('Rel','Target') or op in ('Rts','Rti') or points[idx+1:idx+2] != [p+n]:
                 emit('        return;')
             else:

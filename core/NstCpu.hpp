@@ -38,7 +38,9 @@ namespace Nes
 		class Cpu
 		{
 		public:
-
+			// The translated sites expose only the registers needed by Deluxe.
+			void* gameContext = nullptr;
+			void (*onSite)(void*,unsigned,uint&,uint&,uint&,uint&) = nullptr;
 			Cpu();
 
 			enum

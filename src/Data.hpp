@@ -1,0 +1,148 @@
+#pragma once
+#include "Deluxe.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+#include <numeric>
+namespace deluxe {
+namespace fs = std::filesystem;
+using std::string;
+using std::to_string;
+using Pack = std::vector<Level>;
+inline int readInt(std::istream &in, int lo, int hi) {
+    int n;
+    if (!(in >> n) || n < lo || n > hi)
+        throw std::runtime_error("Valor fuera de rango");
+    return n;
+}
+inline void require(bool ok) {
+    if (!ok)
+        throw std::runtime_error("Archivo incompleto o incompatible");
+}
+inline void header(std::istream &in, string tag) {
+    string magic;
+    require(bool(in >> magic) && magic == tag);
+}
+inline void finish(std::istream &in) {
+    in >> std::ws;
+    require(in.eof());
+}
+inline void saveFile(fs::path path, const string &data) {
+    fs::path temp = path;
+    temp += ".tmp";
+    std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+    file << data;
+    file.close();
+    if (!file)
+        throw std::runtime_error("Error al escribir " + path.u8string());
+    fs::rename(temp, path);
+}
+inline string serialize(const Progress &p) {
+    std::ostringstream out;
+    out << "AID-SAVE-1 " << p.stage << ' ' << p.lives << ' ' << p.weapon << ' ' << p.bonus << ' ' << p.skate
+        << ' ' << p.cap;
+    for (int i : p.score)
+        out << ' ' << i;
+    return out.str() + "\n";
+}
+inline Progress progressFile(const fs::path &path) {
+    std::ifstream in(path);
+    header(in, "AID-SAVE-1");
+    Progress p;
+    p.stage = readInt(in, 1, 32);
+    p.lives = readInt(in, 0, 99);
+    p.weapon = readInt(in, 0, 2);
+    p.bonus = readInt(in, 0, 255);
+    p.skate = readInt(in, 0, 1);
+    p.cap = readInt(in, 12, 15);
+    for (int &n : p.score)
+        n = readInt(in, 0, 255);
+    finish(in);
+    return p;
+}
+inline string packText(const Pack &levels) {
+    std::ostringstream out;
+    out << "AID-PACK-1 " << levels.size() << '\n';
+    for (auto &l : levels) {
+        out << std::quoted(l.name) << ' ' << l.base << '\n';
+        for (int c : l.terrain)
+            out << c << ' ';
+        out << '\n';
+        for (int i = 8; i < 508; i++)
+            if (l.objects[i])
+                out << i << ' ' << l.objects[i] << ' ' << l.lift[i] << '\n';
+        out << "-1\n";
+    }
+    return out.str();
+}
+inline Pack readPack(const fs::path &path) {
+    require(fs::is_regular_file(path) && fs::file_size(path) < 524288);
+    std::ifstream in(path);
+    header(in, "AID-PACK-1");
+    Pack levels(readInt(in, 1, 32));
+    for (auto &l : levels) {
+        require(bool(in >> std::quoted(l.name)) && l.name.size() <= 48);
+        for (unsigned char c : l.name)
+            require(c >= 32);
+        l.base = readInt(in, 0, 31);
+        for (int &c : l.terrain)
+            c = readInt(in, 0, 63);
+        int last = 7;
+        while (true) {
+            int i = readInt(in, -1, 507);
+            if (i == -1)
+                break;
+            require(i > last);
+            last = i;
+            int id = readInt(in, 1, 55);
+            require(
+                std::any_of(std::begin(palette), std::end(palette), [&](Piece p) { return p.id == id; }));
+            l.objects[i] = id;
+            l.lift[i] = readInt(in, 0, 12);
+        }
+    }
+    finish(in);
+    return levels;
+}
+struct Config {
+    int aspect = 0, volume = 70, full = 0;
+    Rules normal, rush{3, 11, 2, 1, 2};
+    // SDL scancodes and raw joystick buttons, axes and hat.
+    std::array<int, 9> keys{27, 29, 43, 40, 82, 81, 80, 79, 19};
+    std::array<int, 9> pad{0, 1, 6, 7, 514, 515, 512, 513, 4};
+    string encode() const {
+        std::ostringstream out;
+        out << "AID-PREFS-1 " << aspect << ' ' << volume << ' ' << full << '\n';
+        for (auto &r : {normal, rush})
+            out << r.lives << ' ' << r.energy << ' ' << r.drain << ' ' << r.weapon << ' ' << r.bossHealth
+                << '\n';
+        for (auto a : {keys, pad})
+            for (int k : a)
+                out << k << ' ';
+        return out.str() + "\n";
+    }
+    static Config load(fs::path path) {
+        Config c;
+        std::ifstream in(path);
+        header(in, "AID-PREFS-1");
+        c.aspect = readInt(in, 0, 2);
+        c.volume = readInt(in, 0, 100);
+        c.full = readInt(in, 0, 1);
+        for (auto r : {&c.normal, &c.rush}) {
+            r->lives = readInt(in, 0, 99);
+            r->energy = readInt(in, 1, 13);
+            r->drain = readInt(in, 0, 4);
+            r->weapon = readInt(in, r == &c.rush, 2);
+            r->bossHealth = readInt(in, 1, 4);
+        }
+        for (int &k : c.keys)
+            k = readInt(in, 1, 511);
+        for (int &k : c.pad)
+            k = readInt(in, 0, 1023);
+        finish(in);
+        return c;
+    }
+};
+} // namespace deluxe
