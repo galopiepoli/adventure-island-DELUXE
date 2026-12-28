@@ -1,4 +1,4 @@
-ADVENTURE ISLAND DELUXE
+ADVENTURE ISLAND DELUXE · ACTUALIZACIÓN 2
 Galo Nicolas Piepoli Thierry
 
 Extraé el paquete entero. Conservá la carpeta assets junto al ejecutable.
@@ -14,6 +14,11 @@ En una terminal dentro de la carpeta extraída, ejecutá
 ./AdventureIslandDeluxe "/ruta/Adventure Island Classic (Europe).nes"
 Si hace falta, usá chmod +x AdventureIslandDeluxe.
 
+PANTALLA Y VIDAS
+Elegí 16:9 en Deluxe Settings para ampliar el terreno visible durante la
+acción. Llevá Vidas al extremo izquierdo para jugar con vidas infinitas.
+Podés cambiar la dificultad desde la pausa.
+
 CONTROLES
 Flechas para moverte, X para saltar y Z para correr o atacar.
 Enter equivale a Start y Tab a Select. P o Esc abre el menú y F11 alterna
@@ -26,7 +31,9 @@ de una fase conserva el último guardado. Superá 8-4 en la campaña principal
 para desbloquear el selector en el título.
 
 TALLER
-Arrastrá ejemplos/Dos-islas.aic a la ventana del título o del editor.
+Arrastrá ejemplos/De-costa-a-costa.aic a la ventana del título o del editor.
+En Nivel, elegí de 4 a 60 pantallas. F5 prueba la zona actual y vuelve
+al editor. La pestaña Campaña permite ordenar y jugar los niveles.
 Elegí una pieza u objeto, colocá con clic izquierdo y borrá con el derecho.
 En Archivos podés importar, exportar y copiar la ruta de tus creaciones.
 Los ejemplos son editables. Sendero.ail es la primera fase de Dos-islas.aic.

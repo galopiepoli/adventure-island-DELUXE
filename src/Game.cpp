@@ -86,28 +86,32 @@ void Game::step(unsigned input) {
     count = sound.length[0];
 }
 
-void Game::render(std::uint32_t *pixels) {
+std::uint32_t Game::color(unsigned c) {
     static const byte rgb[64][3] = {
 #include "palette.inc"
     };
-    for (unsigned i = 0; i < 256 * 240; ++i) {
-        const unsigned c = ppu.GetScreen().pixels[i];
-        const byte *p = rgb[c & 63];
-        unsigned r = p[0], g = p[1], b = p[2];
-        if (c & 64) {
-            r = r * 3 / 4;
-            b = b * 3 / 4;
-        }
-        if (c & 128) {
-            g = g * 3 / 4;
-            b = b * 3 / 4;
-        }
-        if (c & 256) {
-            r = r * 3 / 4;
-            g = g * 3 / 4;
-        }
-        pixels[i] = 0xff000000u | (r << 16) | (g << 8) | b;
+    const byte *p = rgb[c & 63];
+    unsigned r = p[0], g = p[1], b = p[2];
+    if (c & 64) {
+        r = r * 3 / 4;
+        b = b * 3 / 4;
     }
+    if (c & 128) {
+        g = g * 3 / 4;
+        b = b * 3 / 4;
+    }
+    if (c & 256) {
+        r = r * 3 / 4;
+        g = g * 3 / 4;
+    }
+    return 0xff000000u | (r << 16) | (g << 8) | b;
+}
+void Game::render(std::uint32_t *pixels) {
+    auto &src = ppu.GetScreen();
+    for (unsigned i = 0; i < 256 * 240; ++i)
+        pixels[i] = color(src.pixels[i]);
+    if (livesAt && (camera.mask & 16))
+        drawLives(pixels);
 }
 } // namespace Nes::Core
 
@@ -127,9 +131,9 @@ void Game::custom(const deluxe::Level &level) {
             ++bit;
         }
     };
-    for (int i = 8; i < 508; ++i)
-        if (level.objects[i]) {
-            put(2 * i, 10);
+    for (int i = 8; i < level.columns() - 4; ++i)
+        if (level.objects[i] && (!level.boss() || i < level.columns() - 48)) {
+            put(i == 512 ? 1 : (2 * i) & 1023, 10);
             put(level.objects[i], 6);
             put(1, 1);
         }
@@ -138,18 +142,43 @@ void Game::custom(const deluxe::Level &level) {
     std::fill_n(&program.at(directory), 6, 0);
     if (any)
         program.at(directory + 1) = 0x60;
-    cpu.Map(0x6000, 0x67ff).Set(this, &Game::Peek_Objects, &Game::Poke_Latch);
-    const int map = program[0x5954 + level.base];
-    const int table = program[0x59a5 + map * 2] + 256 * program[0x59a6 + map * 2] - 0x8000;
-    const auto original = program;
-    for (int i = 0; i < 64; i++) {
-        int src = level.terrain[i];
-        std::copy_n(&original.at(table + 3 * src), 3, &program.at(table + 3 * i));
-    }
+    cpu.Map(0x6000, 0x6fff).Set(this, &Game::Peek_Objects, &Game::Poke_Latch);
 }
 
+std::vector<int> Game::brushes(int stage) const {
+    auto map = program.at(0x5954 + stage);
+    int table = program.at(0x59a5 + map * 2) + 256 * program.at(0x59a6 + map * 2) - 0x8000;
+    std::vector<int> out;
+    for (int i = 0; i < 64; i++) {
+        auto p = program.begin() + table + i * 3;
+        if (std::none_of(out.begin(), out.end(),
+                         [&](int k) { return std::equal(p, p + 3, program.begin() + table + k * 3); }))
+            out.push_back(i);
+    }
+    return out;
+}
+void Game::changeRules(const deluxe::Rules &rules) {
+    auto &r = cpu.GetRam();
+    auto &old = run.rules;
+    if (old.lives != rules.lives) {
+        r[0x3f] = rules.lives ? rules.lives : 9;
+        shownLives = rules.lives;
+    }
+    if (old.energy != rules.energy) {
+        r[0x76] = rules.energy - 1;
+        r[0x77] = 255;
+    }
+    if (old.drain != rules.drain)
+        fractional = 0;
+    if (old.weapon != rules.weapon)
+        r[0x6d] = rules.weapon;
+    if (run.rush && old.bossHealth != rules.bossHealth && !bossDown)
+        r[0x537] = (4 + r[0x37]) * rules.bossHealth;
+    old = rules;
+}
 void Game::begin(const deluxe::Run &settings) {
     run = settings;
+    ppu.EnableSpriteLimit(false);
     if (run.level)
         custom(*run.level);
     cpu.gameContext = this;
@@ -196,8 +225,12 @@ void Game::site(unsigned addr, uint &a, uint &x, uint &y, uint &pc) {
             first = false;
         }
         break;
+    case 0x80bb:
+        if (run.scenery && run.bonusArea)
+            r[0x49] = run.bonusArea;
+        break;
     case 0x80a4:
-        if (run.rush || run.level)
+        if (run.rush || run.level || run.scenery)
             pc = 0x80a7;
         break;
     case 0xbc41:
@@ -217,6 +250,9 @@ void Game::site(unsigned addr, uint &a, uint &x, uint &y, uint &pc) {
         break;
     case 0x80c4:
         ++loaded;
+        camera.origin = int(r[0x3a]) * 256 + r[6] - 256;
+        if (run.rush)
+            r[0xab] = 12;
         active = true;
         break;
     case 0x811c:
@@ -236,8 +272,126 @@ void Game::site(unsigned addr, uint &a, uint &x, uint &y, uint &pc) {
     case 0x8872:
         a = rule.energy - 1;
         break;
-    case 0x893e:
-        a = std::min(a, 23u);
+    case 0x8940:
+        nextLives |= 1;
+        pc = 0xc372;
+        break;
+    case 0xaf13:
+        if (x == 2) {
+            nextLives |= 2;
+            pc = 0xc372;
+        }
+        break;
+    case 0xb71e:
+        livesAt = nextLives;
+        nextLives = 0;
+        shownLives = rule.lives ? r[0x3f] : 0;
+        edges.swap(building);
+        building.clear();
+        break;
+    case 0xb739:
+        camera.x = int(r[0x3a]) * 256 + r[6] - 256;
+        camera.y = r[7];
+        camera.page = r[4] & 1;
+        camera.control = r[4];
+        camera.mask = r[5];
+        camera.limit = r[0x2f] * 128 - 256;
+        camera.stage = r[0x51];
+        break;
+    case 0x80da:
+        if (run.scenery) {
+            r[0x584] = 96 + scrollSpeed;
+            r[0x5c4] = 120;
+            r[0x44] = 0;
+            pc = 0x80dd;
+        }
+        break;
+    case 0xc373:
+        if ((r[0x59] || r[0x5a] > 248) && r[0x58] < 32) {
+            unsigned i = r[0x58] * 2;
+            addSprite(r[0x5a] + int(int8_t(r[0x59])) * 256, r[0x5d], program[0x1f93 + i],
+                      program[0x1f94 + i]);
+        }
+        break;
+    case 0xc48b:
+    case 0xc4a9:
+        if (r[0x5b] || r[0x5c] > 248) {
+            auto address = (r[0] + 256 * r[1] + y) & 65535;
+            if (address < 0x8000)
+                break;
+            int tile = program[address - 0x8000], attr = r[3];
+            if (tile == 255)
+                break;
+            if (addr == 0xc48b) {
+                attr ^= tile & 192;
+                tile = ((tile & 63) + r[2]) & 255;
+            }
+            addSprite(r[0x5c] + int(int8_t(r[0x5b])) * 256, r[0x60], tile, attr);
+        }
+        break;
+    case 0xbcab:
+        nextObject = 8;
+        if (run.scenery || run.rush)
+            std::fill_n(r + 0x7c, 6, 0);
+        if (run.rush || (r[0x52a] && r[0x3b] >= r[0x2f] - 7 && r[0x3b] < r[0x2f]))
+            castle(r[0x37]);
+        break;
+    case 0xbbb6:
+        if (run.level && !r[0x49])
+            r[0x2f] = run.level->chunks() + (run.level->boss() ? 2 : 0);
+        break;
+    case 0xbd75:
+        if (run.level && !r[0x49]) {
+            const auto &l = *run.level;
+            // Index the original map directly, even past the 8-bit byte offset limit.
+            if (l.boss() && int(a) >= l.chunks() - 6)
+                a = std::clamp(64 + int(a) - l.chunks(), 62, 65);
+            else if (int(a) < l.chunks())
+                a = l.terrain[a];
+        }
+        break;
+    case 0x8d65:
+    case 0x8d10:
+        if (run.level && !x && !r[0x49]) {
+            // The cartridge stores a ten-bit column. Restore the high bits for extended courses.
+            auto &l = *run.level;
+            while (nextObject < l.columns() - 4 && !l.objects[nextObject])
+                ++nextObject;
+            if (nextObject < l.columns() - 4) {
+                a = (nextObject * 16) & 255;
+                r[1] = nextObject >> 4;
+                ++nextObject;
+            }
+        }
+        break;
+    case 0x809c:
+        if (run.level && r[0x39] < 8)
+            pc = 0x80a2;
+        break;
+    case 0xbb6c:
+        if (run.level)
+            y = std::min(y, 3u);
+        break;
+    case 0xbf51:
+        if (run.level && !r[0x49] && a != 255) {
+            int last = run.level->chunks() - 1;
+            if (int(a) >= last)
+                a = 63 + (int(a) - last);
+            else if (a >= 63)
+                a &= 15;
+        }
+        break;
+    case 0xba65:
+    case 0xba6e:
+    case 0xba8f:
+    case 0x99e4:
+    case 0xa8fa:
+        if (run.level && !r[0x49])
+            a = std::clamp(64 + int(a) - run.level->chunks(), 0, 255);
+        break;
+    case 0xbd0d:
+        if (run.level)
+            a = std::clamp(32 + int(a) - run.level->pages, 0, 255);
         break;
     case 0x89ea:
         if (!rule.lives || r[0x3f] >= 99)
@@ -250,7 +404,7 @@ void Game::site(unsigned addr, uint &a, uint &x, uint &y, uint &pc) {
         pc = y ? 0xc0c5 : 0xc0d4;
         break;
     case 0x99de:
-        if (run.rush && !active)
+        if (run.scenery || (run.rush && !active))
             pc = 0x99d2;
         break;
     case 0x9a66:
@@ -263,10 +417,106 @@ void Game::site(unsigned addr, uint &a, uint &x, uint &y, uint &pc) {
     case 0x8cf0:
         if (run.level && x == 0) {
             int pos = (r[0x540] + 256 * r[0x541]) / 16;
-            if (pos < 512)
-                r[0x86] = std::max(32, int(r[0x86]) - run.level->lift[pos] * 8);
+            if (pos < run.level->columns())
+                r[0x86] = std::clamp(int(r[0x86]) - run.level->lift[pos] * 8, 32, 240);
         }
         break;
+    }
+}
+} // namespace Nes::Core
+
+namespace Nes::Core {
+void Game::castle(int area) {
+    // A direct arena start bypasses the switches normally made at $BA33 and $BA93.
+    auto &r = cpu.GetRam();
+    std::copy_n(program.data() + 0x3adf, 16, r + 0x150);
+    for (int i = 0; i < 3; i++) {
+        int c = program[0x3a1b + 3 * area + i];
+        r[0x149 + i] = program[0x3ab9 + i] | (c >> 4);
+        r[0x14d + i] = program[0x3abc + i] | (c & 15);
+    }
+    r[0xa] = 0x83;
+    r[0x13] = 1;
+}
+void Game::drawLives(std::uint32_t *out) const {
+    static constexpr int digit[10][7] = {{14, 17, 19, 21, 25, 17, 14}, {4, 12, 4, 4, 4, 4, 14},
+                                         {14, 17, 1, 2, 4, 8, 31},     {30, 1, 1, 14, 1, 1, 30},
+                                         {2, 6, 10, 18, 31, 2, 2},     {31, 16, 16, 30, 1, 1, 30},
+                                         {14, 16, 16, 30, 17, 17, 14}, {31, 1, 2, 4, 8, 8, 8},
+                                         {14, 17, 17, 14, 17, 17, 14}, {14, 17, 17, 15, 1, 2, 12}};
+    static constexpr int infinity[] = {0x71c, 0xda6, 0x18c3, 0x1041, 0x18c3, 0xda6, 0x71c};
+    auto glyph = [&](int x, int y, int width, const int *rows) {
+        for (int pass = 1; pass >= 0; --pass)
+            for (int j = 0; j < 7; ++j)
+                for (int i = 0; i < width; ++i)
+                    if (rows[j] & (1 << (width - 1 - i)))
+                        out[(y + j + pass) * 256 + x + i - pass] = pass ? 0xff9c2222 : 0xfffffcf6;
+    };
+    auto print = [&](int x, int y) {
+        if (!shownLives)
+            glyph(x, y, 13, infinity);
+        else {
+            if (shownLives >= 10) {
+                glyph(x, y, 5, digit[(shownLives / 10) % 10]);
+                x += 7;
+            }
+            glyph(x, y, 5, digit[shownLives % 10]);
+        }
+    };
+    if (livesAt & 1)
+        print(36, 29);
+    if (livesAt & 2)
+        print(144, 152);
+}
+void Game::addSprite(int x, int y, int tile, int attr) {
+    if (x >= -94 && x < 342 && y < 239 && building.size() < 256)
+        building.push_back({x, y + 1, tile, attr});
+}
+void Game::panorama(std::uint32_t *out, Game &ahead, int left) {
+    // The base image occupies 256 of 342 columns. Read tiles behind the camera
+    // from the live PPU and future columns from a separate terrain-only renderer.
+    constexpr int width = 342;
+    auto &chr = ppu.GetChrMem();
+    auto pal = ppu.GetPaletteRam();
+    int bg = (camera.control & 16) ? 4096 : 0;
+    for (int sx = -left; sx < width - left; sx++) {
+        if (sx == 0)
+            sx = 256;
+        if (sx >= width - left)
+            break;
+        Game &source = sx < 0 ? *this : ahead;
+        auto &v = source.camera;
+        int px = (v.page * 256 + (v.x & 255) + camera.x - v.x + sx) & 511;
+        int table = (px >> 8) * 1024, tx = (px & 255) >> 3;
+        auto &mem = source.ppu.GetNmtMem();
+        for (int y = 0; y < 240; y++) {
+            int py = (y + camera.y) % 240, ty = py >> 3;
+            int t = mem.Peek(table + ty * 32 + tx);
+            int attr = mem.Peek(table + 960 + (ty / 4) * 8 + tx / 4);
+            int p = bg + t * 16 + (py & 7), bit = 7 - (px & 7);
+            int n = ((chr.Peek(p) >> bit) & 1) | (((chr.Peek(p + 8) >> bit) & 1) << 1);
+            int group = (attr >> ((ty & 2) * 2 + (tx & 2))) & 3;
+            out[y * width + left + sx] = color(pal[n ? 4 * group + n : 0]);
+        }
+    }
+    for (auto i = edges.rbegin(); i != edges.rend(); ++i) {
+        auto &tile = *i;
+        for (int dy = 0; dy < 8; dy++) {
+            int y = tile.y + dy;
+            if (y < 0 || y >= 240)
+                continue;
+            int addr =
+                ((camera.control & 8) ? 4096 : 0) + tile.tile * 16 + ((tile.attr & 128) ? 7 - dy : dy);
+            for (int dx = 0; dx < 8; dx++) {
+                int x = tile.x + dx + left;
+                if (x < 0 || x >= width || (tile.x >= 0 && x < left + 256))
+                    continue;
+                int b = (tile.attr & 64) ? dx : 7 - dx;
+                int n = ((chr.Peek(addr) >> b) & 1) | (((chr.Peek(addr + 8) >> b) & 1) << 1);
+                if (n)
+                    out[y * width + x] = color(pal[16 + 4 * (tile.attr & 3) + n]);
+            }
+        }
     }
 }
 } // namespace Nes::Core

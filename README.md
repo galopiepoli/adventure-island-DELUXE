@@ -1,8 +1,12 @@
-# Adventure Island Deluxe
+# Adventure Island Deluxe · Actualización 2
 
 **Galo Nicolas Piepoli Thierry**
 
 Derivación para Windows y Linux del [port en C++ de Adventure Island Classic](https://github.com/galopiepoli/Adventure-Island-Nes-C-). Conserva el motor PAL y añade una portada, menús en español, un taller de niveles, Boss Rush y tres partidas de campaña.
+
+## Novedades
+
+La portada recupera la imagen del título de NES desde tu propia ROM y agrega las opciones de Deluxe. Boss Rush prepara el banco gráfico y las paletas de cada castillo antes del combate. El contador de vidas se dibuja una sola vez en su posición original, con el símbolo ∞ para las infinitas. El taller ahora permite cambiar la longitud de las fases y arrastrar objetos sobre el mapa.
 
 ## Para jugar
 
@@ -18,14 +22,16 @@ El programa también puede solicitar la ruta por terminal. Requiere el volcado e
 
 | Opción | Funcionamiento |
 |---|---|
-| Pantalla | 4:3, 16:9 panorámico por estiramiento o píxel cuadrado de 256 × 240. La cámara mantiene el campo de visión original. |
+| Pantalla | 4:3, 16:9 con campo de visión ampliado o píxel cuadrado de 256 × 240. En 16:9 el escenario muestra 342 × 240 píxeles durante la acción. La presentación de fase y las pantallas fijas conservan su proporción. |
 | Sonido | Volumen de 0 a 100 %. |
 | Teclado y joystick | Seleccioná una acción y pulsá una tecla, un botón o mové un eje o la cruceta. Los controles repetidos se intercambian. Esc cancela la captura. |
 | Vidas | De 1 a 99. El extremo izquierdo del control ofrece vidas infinitas. La interfaz de Deluxe muestra las cantidades que exceden el contador del juego. |
 | Energía | De 1 a 13 unidades iniciales. Desgaste desactivado, a la mitad, normal, al 150 % o al 200 %. Los golpes y las caídas siguen siendo peligrosos. |
 | Arma inicial | Sin arma, hacha o bola de fuego. |
 
-El volumen y la pantalla se aplican al instante. La dificultad se lee al iniciar una sesión. Las flechas mueven al personaje, X salta, Z corre o ataca, Enter es Start y Tab es Select. P o Esc abre la pausa de Deluxe. Usá F11 para alternar pantalla completa. En los menús podés usar el mouse o navegar con las flechas y Enter. El taller está diseñado para el mouse.
+El volumen y la pantalla se aplican al instante. Desde la pausa, los cambios de dificultad se aplican al volver a la partida. Cambiar vidas o energía fija el valor elegido. Cambiar solo el sonido conserva los valores actuales. Las flechas mueven al personaje, X salta, Z corre o ataca, Enter es Start y Tab es Select. P o Esc abre la pausa de Deluxe. Usá F11 para alternar pantalla completa. En los menús podés usar el mouse o navegar con las flechas y Enter. El taller está diseñado para el mouse.
+
+El modo panorámico utiliza las tablas de fondos del juego y una segunda instancia que avanza el terreno sin intervenir en la partida. La cámara distribuye las 86 columnas adicionales según la distancia al comienzo y al final de cada fase. La lógica original controla cuándo aparecen los enemigos y dónde están las colisiones. Algunos objetos móviles pueden aparecer después de que el terreno ya sea visible.
 
 ## Modos y guardado
 
@@ -44,14 +50,16 @@ Allí se guardan `partida1.sav` a `partida3.sav`, `victoria.dat`, `settings.ini`
 
 ## Crear y compartir niveles
 
-1. Abrí **Editor y campañas**. Para empezar con un ejemplo, arrastrá [Dos-islas.aic](ejemplos/Dos-islas.aic) a la ventana. También se incluye [Sendero.ail](ejemplos/Sendero.ail) como nivel individual.
-2. Asigná un nombre y elegí el ambiente de una de las 32 fases originales. Los ambientes marcados con **+ jefe** conservan el combate final. En **Terreno**, usá el trazado original o elegí una de las 64 piezas de ese ambiente. Mantené el puntero sobre una pieza para previsualizarla y hacé clic en una mitad del mapa para colocarla. Algunas piezas se repiten.
-3. Movete por las 32 pantallas con el deslizador o los botones laterales. En **Objetos**, elegí entre 16 frutas, huevos, enemigos y obstáculos. Hacé clic o arrastrá para colocar y usá el botón derecho para borrar. Ajustá la elevación antes de colocar. Las franjas oscuras de entrada y salida están reservadas.
-4. Podés copiar y pegar una pantalla, deshacer o rehacer ediciones y probar el nivel desde el principio o desde las inmediaciones de la pantalla elegida. Esc te permite volver al taller.
-5. Agregá, duplicá, ordená o quitá niveles con la lista izquierda. **Jugar campaña** recorre hasta 32 niveles en orden. **Guardar taller** conserva el proyecto local. Para compartir, entrá en **Archivos**, escribí un nombre y exportá un nivel `.ail` o una campaña `.aic`.
-6. Para importar, arrastrá el archivo, pegá su ruta completa o elegilo de la lista. Los niveles se agregan al final del taller. Para reemplazar el conjunto, exportalo primero y usá **Vaciar taller**.
+1. Entrá en **Taller de niveles**. Arrastrá [De-costa-a-costa.aic](ejemplos/De-costa-a-costa.aic) a la ventana para probar una campaña de 6 y 40 pantallas. El proyecto incluye también dos ejemplos compatibles con la primera versión.
+2. Escribí el nombre de la fase. En la pestaña **Nivel**, elegí el ambiente y ajustá la **longitud entre 4 y 60 pantallas**. El mapa inferior permite arrastrar el puntero para recorrer la fase. También podés usar las flechas del mapa, la rueda o las teclas Re Pág y Av Pág.
+3. En **Objetos**, elegí una pieza de la paleta superior o arrastrala directamente al lienzo. La altura del puntero ajusta la elevación. Mantené el botón izquierdo para pintar varias posiciones. El botón central selecciona el objeto que ya está en esa columna.
+4. Usá **Mover** para arrastrar un objeto a otra posición. Si la columna de destino tiene un objeto, se intercambian. El botón derecho borra. Podés deshacer con Ctrl+Z y rehacer con Ctrl+Y. **Copiar** y **Pegar** transfieren una pantalla completa entre niveles del taller.
+5. En **Terreno**, elegí una miniatura y aplicala sobre la mitad izquierda o derecha de la pantalla. Hay piezas diferentes según el ambiente. **Trazado original** repite el trazado al superar 32 pantallas. El extremo inicial, la salida y las tres últimas pantallas de un recorrido con jefe tienen zonas reservadas.
+6. **Probar nivel** inicia desde el comienzo. **F5** inicia cerca de la pantalla seleccionada y vuelve al editor al pulsarlo otra vez. Usá **Guardar** para conservar el taller. Antes de acortar un nivel, exportá una copia si querés conservar el contenido posterior a la meta. Se puede deshacer el recorte durante la edición, pero el archivo guarda solo la longitud elegida.
+7. La pestaña **Campaña** permite agregar, duplicar, ordenar y quitar hasta 32 niveles. **Jugar campaña** los reproduce en orden.
+8. Entrá en **Archivos** para exportar un nivel `.ail` o una campaña `.aic`. Para importar, arrastrá un archivo a la ventana, pegá su ruta o elegilo de la lista. Los niveles se agregan al final. El formato nuevo `AID-PACK-2` conserva la longitud. El importador acepta también `AID-PACK-1` y asigna 32 pantallas a esas fases.
 
-El taller usa la longitud y las piezas de los escenarios del cartucho. Hay una posición de aparición cada 16 píxeles y un objeto por posición. Los iconos marcan la columna de aparición. La altura y la trayectoria finales dependen del terreno y del comportamiento de cada objeto. La vista previa es orientativa. El motor conserva sus límites de sprites y los elementos muy cercanos pueden desaparecer. Probá cada recorrido para detectar saltos imposibles o zonas sin salida. El editor no comprueba automáticamente si se puede terminar una creación.
+El taller permite un objeto por columna de 16 píxeles. Las miniaturas indican dónde aparecerán los objetos. Las pendientes, la gravedad y el movimiento de cada enemigo pueden modificar su posición final. El motor mantiene límites de objetos simultáneos y algunas combinaciones de terreno pueden impedir el paso. Probá los saltos y la llegada a la meta antes de compartir el archivo.
 
 ## Compilar
 
@@ -78,8 +86,8 @@ Con `ROM_PATH` definido, ejecutá las siguientes pruebas.
 | Comando | Cobertura |
 |---|---|
 | `make check-all` | Compara el motor base con la referencia Nestopia en 44 escenarios y 62.900 cuadros, con las extensiones desactivadas. |
-| `make check-deluxe` | Derrota a los ocho jefes con resistencia reducida, prueba las entradas y transiciones de las 32 fases, la reanudación, la energía, la muerte y un recorrido personalizado completo. |
-| `make check-sdl` | Prueba la interfaz, la persistencia de los tres archivos, el bloqueo del selector, los formatos del taller, el recorrido completo de Boss Rush y un joystick virtual si no hay uno conectado. |
+| `make check-deluxe` | Derrota a los ocho jefes con resistencia reducida, prueba las entradas y transiciones de las 32 fases, la reanudación, la energía, la muerte, los cambios de reglas durante la partida, la imagen panorámica en 14 escenas y recorridos personalizados de 4, 6, 45 y 60 pantallas. |
+| `make check-sdl` | Simula pintar, mover, borrar, arrastrar desde la paleta y cambiar la longitud. Prueba la persistencia de los tres archivos, el bloqueo del selector, los formatos del taller, el recorrido completo de Boss Rush y un joystick virtual si no hay uno conectado. |
 
 Las pruebas de transición inyectan la señal de fin de fase en el juego. Quedan pendientes la validación manual de una campaña completa, el uso con mandos físicos y la prueba del ejecutable en Windows nativo. El ejecutable de Windows se comprobó bajo Wine con vídeo y audio virtuales.
 

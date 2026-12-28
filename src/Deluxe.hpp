@@ -24,17 +24,21 @@ inline constexpr Piece palette[] = {
     {24, "Ave"},      {54, "Resorte"}};
 struct Level {
     std::string name = "Mi isla";
-    int base = 0;
+    static constexpr int maxPages = 60;
+    int base = 0, pages = 32;
+    int columns() const { return pages * 16; }
+    int chunks() const { return pages * 2; }
+    bool boss() const { return base % 4 == 3; }
     // One native chunk per 128 pixels, one spawn cell per 16 pixels.
-    std::array<int, 64> terrain{};
-    std::array<int, 512> objects{};
-    std::array<int, 512> lift{};
+    std::array<int, maxPages * 2> terrain{};
+    std::array<int, maxPages * 16> objects{};
+    std::array<int, maxPages * 16> lift{};
 };
 struct Run {
     Rules rules;
     Progress start;
-    bool rush = false, resume = false;
-    int block = 0;
+    bool rush = false, resume = false, scenery = false;
+    int block = 0, bonusArea = 0;
     const Level *level = nullptr;
 };
 } // namespace deluxe

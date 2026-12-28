@@ -5,13 +5,25 @@
 #include <cstdint>
 #include <string>
 #include <array>
+#include <vector>
 
 namespace Nes::Core {
 class Game {
     NES_DECL_PEEK(Program);
     NES_DECL_PEEK(Objects);
     void custom(const deluxe::Level &);
-    std::array<byte, 2048> stream{};
+    std::array<byte, 4096> stream{};
+    int nextObject = 8;
+    struct Sprite {
+        int x, y, tile, attr;
+    };
+    std::vector<Sprite> building, edges;
+    int nextLives = 0, livesAt = 0, shownLives = 0;
+    void castle(int area);
+    void drawLives(std::uint32_t *) const;
+    static std::uint32_t color(unsigned);
+    void addSprite(int, int, int, int);
+
     bool first = true;
     int fractional = 0;
     void site(unsigned, uint &, uint &, uint &, uint &);
@@ -34,6 +46,13 @@ class Game {
     deluxe::Run run;
     bool ending = false, cleared = false, ended = false, active = false, bossDown = false;
     int loaded = 0;
+    struct Camera {
+        int x = 0, y = 0, origin = 0, page = 0, stage = 0, limit = 0, mask = 0, control = 0;
+    } camera;
+    void panorama(std::uint32_t *, Game &, int);
+    int scrollSpeed = 3;
+    std::vector<int> brushes(int) const;
+    void changeRules(const deluxe::Rules &);
     void begin(const deluxe::Run &);
     deluxe::Progress progress() const;
     void step(unsigned input);

@@ -77,13 +77,80 @@ int main() {
             g->step(0);
         check(g->ended && !g->cleared, "death");
     }
-    Level l;
-    Run q;
-    q.level = &l;
-    q.rules.drain = 0;
-    auto g = start(q);
-    for (int t = 0; t < 5000 && !g->cleared; t++)
-        g->step(Game::Right | Game::Run);
-    check(g->cleared && g->progress().stage == 1, "custom level finish");
+    for (int n : {4, 60, 6, 45}) {
+        Level l;
+        l.pages = n;
+        if (n == 6 || n == 45)
+            l.base = 3;
+        Run q;
+        q.level = &l;
+        q.start.stage = l.base;
+        q.rules.drain = 0;
+        for (int j = 12; j < l.columns() - 4; j += 25)
+            l.objects[j] = 16;
+        auto g = start(q);
+        auto &r = g->cpu.GetRam();
+        bool late = false;
+        for (int t = 0; t < n * 170 + 800 && !g->cleared && !r[0x91]; ++t) {
+            g->step(Game::Right | Game::Run);
+            if (r[0x3a] > 33)
+                for (int j = 1; j < 16; j++)
+                    if (r[0x554 + j] && r[0x564 + j] == 16)
+                        late = true;
+        }
+        check(l.boss() ? r[0x91] != 0 : g->cleared, "variable length finish");
+        check(g->camera.limit == 256 * (n - 1 + l.boss()), "camera boundary");
+        check(n < 33 || late, "spawn beyond the 32nd screen");
+        std::cout << n << " pantallas OK" << std::endl;
+    }
+    for (int st : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 31}) {
+        Run q;
+        q.scenery = true;
+        q.rules.drain = 0;
+        q.rush = st % 4 == 3;
+        q.start.stage = st;
+        auto live = start(q), future = start(q);
+        auto move = [](Game &b, int target) {
+            auto &r = b.cpu.GetRam();
+            for (int i = 0; i < 220; ++i) {
+                b.scrollSpeed = std::clamp(target - (r[0x3a] * 256 + r[6] - 256), 0, 3);
+                if (b.active)
+                    r[5] &= ~16;
+                b.step(0);
+                if (i > 54 && b.camera.x == target && b.active)
+                    return;
+            }
+            check(false, "scroll target");
+        };
+        std::vector<uint32_t> wide(342 * 240), reference(256 * 240);
+        int x = q.rush ? 8064 : 0;
+        move(*live, x);
+        move(*future, x + 112);
+        live->panorama(wide.data(), *future, 0);
+        future->render(reference.data());
+        int diff = 0;
+        for (int y = 0; y < 240; y++)
+            for (int j = 0; j < 86; j++)
+                diff += wide[y * 342 + 256 + j] != reference[y * 256 + 144 + j];
+        check(!diff, "the forward strip must match the actual level");
+        if (q.rush) {
+            auto &r = live->cpu.GetRam();
+            check(r[0x149] != 9 && r[0x14a] != 23 && r[0x156] == 21, "castle palettes");
+        }
+    }
+    {
+        auto g = start(Run{});
+        for (int t = 0; t < 190; t++)
+            g->step(0);
+        g->changeRules({0, 4, 0, 1, 2});
+        auto &r = g->cpu.GetRam();
+        check(r[0x76] == 3 && r[0x6d] == 1, "live settings");
+        r[0x44] = 1;
+        for (int t = 0; t < 360; t++)
+            g->step(0);
+        check(g->loaded == 2 && !g->ended && r[0x76] == 3, "unlimited lives after death");
+        g->changeRules({2, 10, 2, 2, 2});
+        check(r[0x3f] == 2 && r[0x76] == 9 && r[0x6d] == 2, "finite lives after settings");
+    }
     std::puts("OK Deluxe");
 }

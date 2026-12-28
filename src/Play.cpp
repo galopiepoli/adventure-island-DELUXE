@@ -24,7 +24,7 @@ constexpr Color ink = IM_COL32(10, 24, 51, 255), paper = IM_COL32(255, 248, 216,
                 gold = IM_COL32(255, 208, 80, 255), mint = IM_COL32(87, 236, 206, 255),
                 muted = IM_COL32(161, 196, 221, 255), sea = IM_COL32(27, 57, 89, 255),
                 blue = IM_COL32(36, 86, 123, 255), coral = IM_COL32(255, 121, 102, 255);
-static ImFont *small, *big, *title;
+static ImFont *small, *big;
 static float W, H;
 static string stage(int n) {
     return to_string(1 + n / 4) + "-" + to_string(1 + n % 4);
@@ -132,23 +132,6 @@ static void background() {
     }
     band(653, H, ink);
 }
-static void logo() {
-    auto d = ui::GetBackgroundDrawList();
-    float x = (W - 1120) / 2, y = (H - 700) / 2;
-    auto word = [&](float a, float b, const char *s, Color c) {
-        for (int i : {-4, 0, 4})
-            for (int j : {-4, 0, 4, 8})
-                text(d, title, x + a + i, y + b + j, ink, s);
-        text(d, title, x + a, y + b, c, s);
-    };
-    word(84, 126, "ADVENTURE", paper);
-    word(162, 194, "ISLAND", gold);
-    box(d, x + 203, y + 263, 238, 54, ink);
-    box(d, x + 207, y + 267, 230, 42, coral);
-    text(d, big, x + 251, y + 277, ink, "DELUXE");
-    text(d, small, x + 46, y + 671, mint, "DELUXE");
-    text(d, ui::GetFont(), x + 148, y + 667, paper, "Galo Nicolas Piepoli Thierry");
-}
 static string padName(int code) {
     if (code < 256)
         return "Botón " + to_string(code + 1);
@@ -191,7 +174,7 @@ struct App {
     string result, notice;
     Uint32 until = 0;
     Pack pack{Level{}};
-    int current = 0, page = 0, brush = 1, height = 0, tool = 0, chunk = 0;
+    int current = 0, page = 0, brush = 1, tool = 0, chunk = 0;
     std::vector<Level> undo, redo;
     bool preview = true;
     char filename[1024] = "Mi campaña";
@@ -277,16 +260,21 @@ struct App {
                 q.start.stage = q.rush ? n * 4 + 3 : q.level->base;
                 q.start.weapon = 0;
             }
-            if (!p->lives)
-                q.rules.lives = 0;
+            if (!p->lives && q.rules.lives)
+                q.start.lives = q.rules.lives;
         }
         game = std::make_unique<Game>(rom);
         game->begin(q);
+        ahead.reset();
+        track = -1;
         scene = Play;
         if (audio)
             SDL_ClearQueuedAudio(audio);
     }
-    void leave() { scene = (mode == Campaign || mode == Single) ? Editor : Home; }
+    void leave() {
+        scene = (mode == Campaign || mode == Single) ? Editor : Home;
+        preview = true;
+    }
     void back() {
         if (binding != -1) {
             binding = -1;
@@ -306,6 +294,8 @@ struct App {
             persist();
             break;
         case Settings:
+            if (settingsBack == Pause)
+                game->changeRules(mode == Rush ? cfg.rush : cfg.normal);
             scene = settingsBack;
             persist();
             break;
@@ -370,13 +360,26 @@ struct App {
             return;
         }
         bool key = e.type == SDL_KEYDOWN && !e.key.repeat;
+        if (key && e.key.keysym.scancode == SDL_SCANCODE_F5 && binding < 0) {
+            if (scene == Editor &&
+                !ui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+                persist();
+                launch(Single, current, nullptr, page * 2);
+                return;
+            }
+            if ((scene == Play || scene == Pause) && mode == Single) {
+                leave();
+                return;
+            }
+        }
         if (key && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
             if (!ui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
                 back();
             return;
         }
         if (binding >= 0) {
-            if (binding < 9 && key && e.key.keysym.scancode && e.key.keysym.scancode != SDL_SCANCODE_F11)
+            if (binding < 9 && key && e.key.keysym.scancode && e.key.keysym.scancode != SDL_SCANCODE_F11 &&
+                e.key.keysym.scancode != SDL_SCANCODE_F5)
                 bind(e.key.keysym.scancode);
             else if (binding >= 9) {
                 if (e.type == SDL_JOYBUTTONDOWN)
@@ -455,27 +458,82 @@ struct App {
         else
             finishRun(mode == Campaign ? "¡Campaña completada!" : "¡Nivel superado!");
     }
+    SDL_Texture *wideTexture = nullptr;
+    SDL_Texture *cover = nullptr;
+    SDL_Texture *editorTexture = nullptr;
+    std::vector<uint32_t> landscape = std::vector<uint32_t>(342 * 240);
+    std::unique_ptr<Game> ahead;
+    int track = -1;
+    void loadCover() {
+        // Let the cartridge finish scrolling its own title into view.
+        auto original = std::make_unique<Game>(rom);
+        for (int i = 0; i <= 300; i++)
+            original->step(0);
+        original->render(pixels.data());
+        cover = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 256, 240);
+        wideTexture =
+            SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 342, 240);
+        editorTexture =
+            SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 256, 240);
+        if (!cover || !wideTexture || !editorTexture)
+            throw std::runtime_error(SDL_GetError());
+        SDL_UpdateTexture(cover, nullptr, pixels.data(), 1024);
+        ocean = pixels[0];
+        ocean = (ocean & 0xff00ff00) | ((ocean >> 16) & 255) | ((ocean & 255) << 16);
+    }
+    Color ocean = ink;
+    bool landscapeFrame() {
+        auto &g = *game;
+        auto &c = g.camera;
+        if (!g.active || c.x < 0 || c.x > c.limit || !(c.mask & 8) || g.ending)
+            return false;
+        if (!ahead || track != g.loaded) {
+            track = g.loaded;
+            Run q = g.run;
+            q.start.stage = c.stage;
+            q.bonusArea = g.cpu.GetRam()[0x49];
+            q.resume = false;
+            q.scenery = true;
+            q.rules.drain = 0;
+            q.block = c.origin > 0 ? (c.origin + 128) / 128 : 0;
+            if (!q.bonusArea && !q.rush && c.x > c.origin + 320)
+                q.block = ((c.x + 128) / 256) * 2;
+            ahead = std::make_unique<Game>(rom);
+            ahead->begin(q);
+        }
+        // Keep the forward tile buffer at least one strip beyond the live view.
+        int target = std::min(c.x + 112, c.limit);
+        for (int n = 0; n < 145 && (!ahead->active || ahead->camera.x < target); n++) {
+            auto &r = ahead->cpu.GetRam();
+            int remain = target - (int(r[0x3a]) * 256 + r[6] - 256);
+            ahead->scrollSpeed = std::clamp(remain, 0, 3);
+            ahead->step(0);
+            if (ahead->active && r[0x2e] && ahead->camera.x >= c.limit)
+                break;
+        }
+        int left = std::max(std::clamp(c.x - c.origin, 0, 32), 86 - (c.limit - c.x));
+        for (int y = 0; y < 240; y++)
+            std::copy_n(pixels.data() + 256 * y, 256, landscape.data() + 342 * y + left);
+        g.panorama(landscape.data(), *ahead, left);
+        SDL_UpdateTexture(wideTexture, nullptr, landscape.data(), 342 * 4);
+        return true;
+    }
     void drawGame() {
         game->render(pixels.data());
-        SDL_UpdateTexture(screen, nullptr, pixels.data(), 1024);
-        float ratio = cfg.aspect == 0 ? 4.f / 3 : cfg.aspect == 1 ? 16.f / 9 : 256.f / 240;
+        bool wide = cfg.aspect == 1 && landscapeFrame();
+        if (!wide)
+            SDL_UpdateTexture(screen, nullptr, pixels.data(), 1024);
+        float ratio = wide ? 16.f / 9 : cfg.aspect == 2 ? 256.f / 240 : 4.f / 3;
         float w = std::min(H * ratio, W), h = w / ratio;
         V a{(W - w) / 2, (H - h) / 2};
         auto d = ui::GetBackgroundDrawList();
-        d->AddImage((ImTextureID)(intptr_t)screen, a, {a.x + w, a.y + h});
-        string hud;
-        if (mode == Rush)
-            hud = "BOSS " + to_string(round + 1) + "/8    ";
-        if (mode == Campaign)
-            hud = to_string(round + 1) + "/" + to_string(pack.size()) + "    ";
-        int life = game->cpu.GetRam()[0x3f];
-        if (!game->run.rules.lives)
-            hud += "VIDAS INF";
-        else if (life > 9 || mode == Rush)
-            hud += "VIDAS " + to_string(life);
-        if (!hud.empty()) {
-            box(d, a.x, a.y, hud.size() * 14 + 24, 30, ink);
-            text(d, small, a.x + 12, a.y + 9, mint, hud);
+        d->AddImage((ImTextureID)(intptr_t)(wide ? wideTexture : screen), a, {a.x + w, a.y + h});
+        if (mode == Rush || mode == Campaign) {
+            string hud = mode == Rush ? "JEFE " + to_string(round + 1) + "/8"
+                                      : to_string(round + 1) + "/" + to_string(pack.size());
+            float x = a.x + w - hud.size() * 14 - 22;
+            box(d, x, a.y, hud.size() * 14 + 22, 29, ink);
+            text(d, small, x + 11, a.y + 8, gold, hud);
         }
     }
     void rules(Rules &r, bool rush) {
@@ -502,29 +560,67 @@ struct App {
         auto center = [](float w, float h) { panel("##menu", (W - w) / 2, (H - h) / 2, w, h); };
         switch (scene) {
         case Home: {
-            logo();
-            panel("##menu", (W - 1120) / 2 + 628, (H - 700) / 2 + 88, 408, 514);
-            heading("ISLA PRINCIPAL");
-            if (button("Campaña principal", 0, 52, true))
-                scene = Slots;
-            if (button("Boss Rush", 0, 47))
-                scene = Boss;
-            if (button("Editor y campañas", 0, 47))
-                scene = Editor;
-            ui::BeginDisabled(!unlocked);
-            if (button(unlocked ? "Selector de niveles" : "Selector de niveles   /   Bloqueado", 0, 47))
-                scene = SelectStage;
-            ui::EndDisabled();
-            if (button("Deluxe Settings", 0, 47)) {
-                settingsBack = Home;
-                scene = Settings;
+            auto d = ui::GetBackgroundDrawList();
+            box(d, 0, 0, W, H, ocean);
+            float x = W / 2, y = (H - 700) / 2;
+            d->AddImage((ImTextureID)(intptr_t)cover, {x - 384, y + 1}, {x + 384, y + 280}, {0, 9.f / 240},
+                        {1, 102.f / 240});
+            auto middle = [&](float h, ImFont *font, Color color, string s) {
+                float w = font->CalcTextSizeA(font->FontSize, 2000, 0, s.c_str()).x;
+                text(d, font, x - w / 2, y + h, color, s);
+            };
+            middle(282, big, IM_COL32(167, 52, 22, 255), "D E L U X E");
+            middle(279, big, gold, "D E L U X E");
+            d->AddImage((ImTextureID)(intptr_t)cover, {x - 256, y + 592}, {x + 256, y + 652},
+                        {0, 181.f / 240}, {1, 211.f / 240});
+            middle(666, small, paper, "Galo Nicolas Piepoli Thierry");
+            ui::PushStyleColor(ImGuiCol_WindowBg, ocean);
+            ui::PushStyleColor(ImGuiCol_Border, ocean);
+            panel("##menu", x - 304, y + 309, 608, 282);
+            ui::PopStyleColor(2);
+            ui::PushFont(small);
+            const char *names[] = {"CAMPAÑA PRINCIPAL",
+                                   "BOSS RUSH",
+                                   "TALLER DE NIVELES",
+                                   "SELECTOR DE NIVELES",
+                                   "Deluxe Settings",
+                                   "CRÉDITOS",
+                                   "SALIR"};
+            Scene targets[] = {Slots, Boss, Editor, SelectStage, Settings, Credits, Home};
+            for (int i = 0; i < 7; i++) {
+                bool locked = i == 3 && !unlocked;
+                at(65, 9 + i * 38);
+                ui::BeginDisabled(locked);
+                ui::PushID(i);
+                bool choose = ui::InvisibleButton("##option", {478, 34}, ImGuiButtonFlags_EnableNav);
+                if (i == 0)
+                    ui::SetItemDefaultFocus();
+                bool hover = ui::IsItemHovered() || ui::IsItemFocused();
+                if (ui::IsItemHovered())
+                    ui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                auto pos = ui::GetItemRectMin();
+                if (hover && !locked)
+                    text(ui::GetWindowDrawList(), small, pos.x + 19, pos.y + 10, gold, ">");
+                string name = locked ? "SELECTOR   [BLOQUEADO]" : names[i];
+                text(ui::GetWindowDrawList(), small, pos.x + 61, pos.y + 12,
+                     locked ? ocean : IM_COL32(154, 41, 38, 255), name);
+                text(ui::GetWindowDrawList(), small, pos.x + 63, pos.y + 10,
+                     locked  ? muted
+                     : hover ? gold
+                             : paper,
+                     name);
+                if (choose) {
+                    if (i == 6)
+                        quit = true;
+                    else {
+                        scene = targets[i];
+                        settingsBack = Home;
+                    }
+                }
+                ui::PopID();
+                ui::EndDisabled();
             }
-            if (button("Créditos", 0, 43))
-                scene = Credits;
-            if (button("Salir", 0, 39))
-                quit = true;
-            label(unlocked ? "Las 32 fases están disponibles." : "Completá la campaña para elegir fase.",
-                  muted);
+            ui::PopFont();
             break;
         }
         case Slots:
@@ -611,13 +707,13 @@ struct App {
                 back();
             break;
         case Settings: {
-            center(636, 650);
+            center(636, 686);
             heading("Deluxe Settings");
             label("IMAGEN Y SONIDO", mint, small);
             ui::PushItemWidth(308);
             ui::Combo("Pantalla", &cfg.aspect,
                       "4:3   Clásico\0"
-                      "16:9   Panorámico estirado\0"
+                      "16:9   Panorámico real\0"
                       "256 x 240   Píxel cuadrado\0");
             ui::SliderInt("Volumen", &cfg.volume, 0, 100, "%d %%", ImGuiSliderFlags_AlwaysClamp);
             ui::PopItemWidth();
@@ -629,11 +725,17 @@ struct App {
             if (button("Configurar teclado y joystick"))
                 scene = Controls;
             gap(3);
-            label("DIFICULTAD", mint, small);
-            rules(cfg.normal, false);
-            label("Los cambios de dificultad se aplican al iniciar una sesión.", muted);
+            bool rushSettings = settingsBack == Pause && mode == Rush;
+            label(rushSettings ? "BOSS RUSH" : "DIFICULTAD", mint, small);
+            rules(rushSettings ? cfg.rush : cfg.normal, rushSettings);
+            label(settingsBack == Pause ? "Los cambios se aplican al volver a la partida."
+                                        : "Boss Rush tiene su propia dificultad.",
+                  muted);
             if (button("Restablecer", 260)) {
-                cfg.normal = Rules{};
+                if (rushSettings)
+                    cfg.rush = Config{}.rush;
+                else
+                    cfg.normal = Rules{};
                 cfg.volume = 70;
                 cfg.aspect = 0;
             }
@@ -671,7 +773,7 @@ struct App {
             if (button("Guardar y volver", 0, 38, true))
                 back();
             ui::EndDisabled();
-            label(binding >= 0 ? (binding < 9 ? "Pulsá una tecla. Esc cancela."
+            label(binding >= 0 ? (binding < 9 ? "Pulsá una tecla. Esc cancela. F5 y F11 están reservadas."
                                               : "Mové el eje o pulsá el botón. Esc cancela.")
                                : "Esc abre el menú. Las asignaciones repetidas se intercambian.",
                   mint);
@@ -747,6 +849,7 @@ struct App {
         redo.clear();
         preview = true;
         page = 0;
+        moving = -1;
         dirty = true;
     }
     void history(std::vector<Level> &from, std::vector<Level> &to) {
@@ -755,6 +858,8 @@ struct App {
         to.push_back(pack[current]);
         pack[current] = from.back();
         from.pop_back();
+        page = std::min(page, pack[current].pages - 1);
+        moving = -1;
         dirty = preview = true;
     }
     void importPack(const fs::path &path) {
@@ -921,224 +1026,407 @@ struct App {
                                               {x + w * s / 2, y + h * s / 2});
         }
     }
-    SDL_Texture *swatch = nullptr;
-    int swatchBase = -1, swatchChunk = -1;
-    void terrain(Level l, SDL_Texture *target) {
-        // Draw two native chunks with the original renderer. The overlays remain editable.
+    int dragging = 0, moving = -1, clipPage = -1, terrainFirst = 0, lastBase = -1;
+    bool stroke = false, manager = false, grid = true;
+    Level clipboard;
+    std::array<SDL_Texture *, 64> tiles{};
+    std::vector<int> choices;
+    void terrain(Level l, SDL_Texture *target, bool sample = false) {
         l.objects.fill(0);
-        l.terrain[0] = l.terrain[page * 2];
-        l.terrain[1] = l.terrain[page * 2 + 1];
         auto g = std::make_unique<Game>(rom);
         Run q;
+        if (sample) {
+            l.pages = 32;
+        } else if (page > 0) {
+            // Start one half-screen before the selection and scroll into it.
+            q.block = page * 2;
+        }
         q.level = &l;
+        q.scenery = true;
         q.start.stage = l.base;
         g->begin(q);
-        for (int i = 0; i < 52; i++) {
-            if (i > 44)
-                g->cpu.GetRam()[5] &= ~16;
+        int aim = sample ? 0 : page * 256;
+        for (int f = 0; f < 115; f++) {
+            auto &r = g->cpu.GetRam();
+            g->scrollSpeed = std::clamp(aim - (int(r[0x3a]) * 256 + r[6] - 256), 0, 3);
+            if (g->active)
+                r[5] &= ~16;
             g->step(0);
+            if (f >= 47 && g->active && g->camera.x >= aim)
+                break;
         }
         g->render(pixels.data());
         SDL_UpdateTexture(target, nullptr, pixels.data(), 1024);
     }
-    void canvas(Level &l) {
+    int piece(int id) const {
+        for (int i = 1; i < int(icons.size()); ++i)
+            if (palette[i].id == id)
+                return i;
+        return 0;
+    }
+    void jumpPage(int n) {
+        n = std::clamp(n, 0, pack[current].pages - 1);
+        if (page != n) {
+            preview = true;
+            page = n;
+        }
+    }
+    void resizeLevel(int n) {
+        auto &l = pack[current];
+        if (n == l.pages)
+            return;
+        if (!ui::IsItemActive() || !resizing)
+            edit();
+        resizing = true;
+        l.pages = std::clamp(n, 4, Level::maxPages);
+        moving = -1;
+        jumpPage(page);
+        dirty = preview = true;
+    }
+    bool resizing = false;
+    void startStroke() {
+        if (!stroke) {
+            edit();
+            stroke = true;
+        }
+    }
+    void timeline(Level &l) {
+        at(18, 586);
+        if (button("<", 42, 44))
+            jumpPage(page - 1);
+        at(742, 586);
+        if (button(">", 42, 44))
+            jumpPage(page + 1);
+        at(68, 586);
+        V a = ui::GetCursorScreenPos();
+        ui::InvisibleButton("##map", {666, 44});
+        auto d = ui::GetWindowDrawList();
+        float step = 666.f / l.pages;
+        if (ui::IsItemActive())
+            jumpPage(int((ui::GetMousePos().x - a.x) / step));
+        if (ui::IsItemHovered())
+            ui::SetTooltip("Ir a pantalla %d",
+                           1 + std::clamp(int((ui::GetMousePos().x - a.x) / step), 0, l.pages - 1));
+        for (int i = 0; i < l.pages; i++) {
+            float x = a.x + i * step;
+            box(d, x, a.y, step - 1, 44, i == page ? gold : sea);
+            for (int b = 0; b < 2; b++) {
+                float h = 6 + (l.terrain[i * 2 + b] % 5) * 2;
+                box(d, x + b * step / 2, a.y + 42 - h, step / 2 - 1, h, i == page ? ink : blue);
+            }
+            for (int j = 0; j < 16; j++) {
+                int n = i * 16 + j, k = piece(l.objects[n]);
+                if (k)
+                    box(d, x + step * j / 16, a.y + std::clamp(20 - l.lift[n], 4, 26), 3, 5,
+                        i == page ? ink
+                        : k < 8   ? mint
+                                  : coral);
+            }
+        }
+        at(18, 645);
+        label("Pantalla " + to_string(page + 1) + " / " + to_string(l.pages), gold);
+        at(208, 645);
+        label("Rueda para recorrer   ·   Clic derecho para borrar", muted);
+    }
+    void paint(Level &l) {
         if (preview) {
-            terrain(l, screen);
+            terrain(l, editorTexture);
             preview = false;
         }
-        at(265, 165);
-        auto a = ui::GetCursorScreenPos();
-        auto d = ui::GetWindowDrawList();
-        ui::InvisibleButton("##map", {512, 344},
+        at(18, 188);
+        V a = ui::GetCursorScreenPos();
+        ui::InvisibleButton("##lienzo", {768, 384},
                             ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-        d->AddImage((ImTextureID)(intptr_t)screen, a, {a.x + 512, a.y + 344}, {0, 52.f / 240},
-                    {1, 224.f / 240});
+        auto d = ui::GetWindowDrawList();
+        d->AddImage((ImTextureID)(intptr_t)editorTexture, a, {a.x + 768, a.y + 384}, {0, 64.f / 240},
+                    {1, 192.f / 240});
         V mouse = ui::GetMousePos();
-        for (int c = 0; c < 16; c++) {
-            int n = page * 16 + c;
-            float x = a.x + 32 * c;
-            bool allow = n >= 8 && n < 508;
-            bool hover = ui::IsItemHovered() && mouse.x >= x && mouse.x < x + 32;
-            if (!allow && !tool)
-                box(d, x, a.y, 32, 344, IM_COL32(10, 24, 51, 135));
-            box(d, x, a.y, c == 8 ? 3 : 1, 344, c == 8 ? paper : IM_COL32(255, 255, 255, 95));
-            if (hover) {
-                bool clear = ui::IsMouseDown(ImGuiMouseButton_Right);
-                if (tool) {
-                    int b = n / 8;
-                    box(d, a.x + 256 * (c / 8), a.y, 256, 344, IM_COL32(255, 218, 100, 78));
-                    if (ui::IsMouseClicked(0) || clear) {
-                        int v = clear ? 0 : chunk;
-                        if (l.terrain[b] != v) {
-                            edit();
-                            l.terrain[b] = v;
-                            preview = true;
-                        }
-                    }
-                    ui::SetTooltip("Tramo %d   /   Pieza %d", b + 1, l.terrain[b] + 1);
-                } else if (allow) {
-                    box(d, x, a.y, 32, 344, IM_COL32(255, 255, 255, 90));
-                    if (ui::IsMouseDown(0) || clear) {
-                        int id = clear ? 0 : palette[brush].id;
-                        if (id != l.objects[n] || (id && height != l.lift[n])) {
-                            edit();
-                            l.objects[n] = id;
-                            l.lift[n] = id ? height : 0;
-                        }
-                    }
-                    const char *name = "Libre";
-                    for (auto &p : palette)
-                        if (p.id == l.objects[n])
-                            name = p.name;
-                    ui::SetTooltip("Columna %d   /   %s   /   Altura +%d", n + 1, name, l.lift[n] * 8);
-                } else
-                    ui::SetTooltip("Zona de entrada o salida");
+        bool over = ui::IsItemHovered() || ui::IsItemActive() || dragging;
+        float u = mouse.x - a.x, v = mouse.y - a.y;
+        bool inside = over && u >= 0 && u < 768 && v >= 0 && v < 384;
+        int c = std::clamp(int(u / 48), 0, 15), n = page * 16 + c;
+        auto valid = [&](int i) {
+            return i >= 8 && i < l.columns() - 4 && (!l.boss() || i < l.columns() - 48);
+        };
+        if (inside && ui::GetIO().MouseWheel != 0) {
+            jumpPage(page + (ui::GetIO().MouseWheel < 0 ? 1 : -1));
+            return;
+        }
+        if (!ui::IsMouseDown(0) && !ui::IsMouseDown(1))
+            stroke = false;
+        if (inside && ui::IsMouseClicked(2) && l.objects[n]) {
+            brush = piece(l.objects[n]);
+            tool = 0;
+        }
+        if (inside && ui::IsMouseClicked(0) && tool == 2 && valid(n) && l.objects[n])
+            moving = n;
+        if (moving >= 0 && !ui::IsMouseDown(0) && !ui::IsMouseReleased(0))
+            moving = -1;
+        int paintId = moving >= 0 ? piece(l.objects[moving]) : brush;
+        auto anchor = [&](int k) { return iconY[k] ? iconY[k] : 154; };
+        int lift = std::clamp(int(std::lround((anchor(paintId) - 64 - v / 3) / 8)), -9, 12);
+        lift = std::clamp(lift, (anchor(paintId) - 180) / 8, (anchor(paintId) - 70) / 8);
+        bool erase = ui::IsMouseDown(1) || tool == 3;
+        if (dragging && ui::IsMouseReleased(0)) {
+            if (inside && valid(n)) {
+                edit();
+                l.objects[n] = palette[dragging].id;
+                l.lift[n] = lift;
             }
-            if (int id = l.objects[n]) {
-                int idx = 0;
-                while (palette[idx].id != id)
-                    ++idx;
-                float y = a.y + std::max(18, (iconY[idx] ? iconY[idx] * 2 - 104 : 218) - l.lift[n] * 16);
-                Color col = idx <= 5 ? gold : idx <= 7 || id == 54 ? mint : coral;
-                if (icons[idx]) {
-                    box(d, x + 1, y - 16, 30, 32, IM_COL32(6, 16, 37, 176));
-                    box(d, x + 1, y + 14, 30, 3, col);
-                    icon(idx, x + 16, y, 28);
-                } else {
-                    box(d, x + 1, y - 16, 30, 31, ink);
-                    box(d, x + 3, y - 14, 26, 26, col);
-                    string code = to_string(idx);
-                    text(d, ui::GetFont(), x + (idx < 10 ? 10 : 5), y - 11, ink, code);
+            dragging = 0;
+        }
+        if (!ui::IsMouseDown(0))
+            dragging = 0;
+        if (inside && ui::IsItemActive()) {
+            if (tool == 1) {
+                int b = n / 8, t = erase ? 0 : chunk;
+                if ((!l.boss() || b < l.chunks() - 6) && l.terrain[b] != t) {
+                    startStroke();
+                    l.terrain[b] = t;
+                    preview = true;
+                }
+            } else if (valid(n) && (tool != 2 || erase)) {
+                int id = erase ? 0 : palette[brush].id;
+                if (l.objects[n] != id || (id && l.lift[n] != lift)) {
+                    startStroke();
+                    l.objects[n] = id;
+                    l.lift[n] = id ? lift : 0;
                 }
             }
         }
-        for (int b = 0; b < 2; b++) {
-            float x = a.x + b * 256;
-            box(d, x, a.y + 313, 256, 31, ink);
-            text(d, ui::GetFont(), x + 12, a.y + 318, muted,
-                 "Tramo " + to_string(page * 2 + b + 1) + "     /     Pieza " +
-                     to_string(l.terrain[page * 2 + b] + 1));
+        if (ui::IsMouseReleased(0) && moving >= 0) {
+            if (inside && valid(n) && valid(moving)) {
+                edit();
+                if (moving != n) {
+                    std::swap(l.objects[n], l.objects[moving]);
+                    std::swap(l.lift[n], l.lift[moving]);
+                }
+                l.lift[n] = lift;
+            }
+            moving = -1;
+        }
+        d->PushClipRect(a, {a.x + 768, a.y + 384}, true);
+        if (grid) {
+            for (int row = 0; row < 16; row++)
+                box(d, a.x, a.y + 24 * row, 768, 1, IM_COL32(0, 19, 38, 58));
+            for (int col = 0; col < 16; col++)
+                box(d, a.x + 48 * col, a.y, 1, 384, IM_COL32(0, 19, 38, 90));
+        }
+        box(d, a.x + 383, a.y, 2, 384, IM_COL32(255, 255, 255, 110));
+        if (!page && tool != 1) {
+            box(d, a.x, a.y, 384, 384, IM_COL32(10, 24, 51, 65));
+            box(d, a.x + 20, a.y + 18, 112, 32, ink);
+            text(d, small, a.x + 32, a.y + 28, mint, "INICIO");
+        }
+        if (page == l.pages - 1 || (l.boss() && page >= l.pages - 3)) {
+            float cut = l.boss() ? 0 : 576;
+            box(d, a.x + cut, a.y, 768 - cut, 384, IM_COL32(10, 24, 51, 88));
+            box(d, a.x + 618, a.y + 18, 120, 32, ink);
+            text(d, small, a.x + 637, a.y + 28, gold, l.boss() ? "JEFE" : "META");
+        }
+        if (inside) {
+            bool enabled = tool == 1 ? (!l.boss() || n / 8 < l.chunks() - 6) : valid(n);
+            float dx = tool == 1 ? 384 * (c / 8) : 48 * c;
+            box(d, a.x + dx, a.y, tool == 1 ? 384 : 48, 384,
+                enabled ? IM_COL32(255, 255, 255, 62) : IM_COL32(243, 63, 45, 78));
+            if (enabled && (tool == 0 || moving >= 0) && !erase) {
+                float y = a.y + 3 * (anchor(paintId) - 64 - 8 * lift);
+                d->AddRect({a.x + 48 * c + 1, y - 23}, {a.x + 48 * c + 47, y + 23}, gold, 4, 0, 3);
+                if (icons[paintId])
+                    d->AddImage((ImTextureID)(intptr_t)icons[paintId], {a.x + 48 * c + 5, y - 19},
+                                {a.x + 48 * c + 43, y + 19}, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, 160));
+            }
+        }
+        for (int k = 0; k < 16; k++) {
+            int u = page * 16 + k, p = piece(l.objects[u]);
+            if (!valid(u) || !p || u == moving)
+                continue;
+            float x = a.x + 48 * k + 24,
+                  y = a.y + std::clamp((anchor(p) - 64 - l.lift[u] * 8) * 3, 18, 366);
+            d->AddCircleFilled({x, y}, 22, IM_COL32(10, 24, 51, 100));
+            if (icons[p])
+                icon(p, x, y, 41);
+            else
+                text(d, small, x - 6, y - 6, gold, to_string(p));
+        }
+        if (tool == 1)
+            for (int b = 0; b < 2; b++) {
+                float x = a.x + 12 + 384 * b;
+                box(d, x, a.y + 338, 126, 33, ink);
+                text(d, ui::GetFont(), x + 14, a.y + 344, mint,
+                     "Pieza " + to_string(1 + l.terrain[page * 2 + b]));
+            }
+        d->PopClipRect();
+        if (dragging && icons[dragging] && ui::IsMouseDragging(0)) {
+            ui::GetForegroundDrawList()->AddImage((ImTextureID)(intptr_t)icons[dragging],
+                                                  {mouse.x - 18, mouse.y - 18},
+                                                  {mouse.x + 18, mouse.y + 18});
+        }
+        if (inside && tool == 2)
+            ui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (inside && tool == 0 && !valid(n))
+            ui::SetTooltip("Zona reservada");
+    }
+    void tray(Level &l) {
+        if (lastBase != l.base) {
+            for (auto &t : tiles) {
+                if (t)
+                    SDL_DestroyTexture(t);
+                t = nullptr;
+            }
+            choices = game->brushes(l.base);
+            terrainFirst = 0;
+            chunk = choices[0];
+            lastBase = l.base;
+            preview = true;
+        }
+        if (tool != 1) {
+            nextIcon();
+            for (int i = 1; i < int(icons.size()); i++) {
+                at(18 + 67 * (i - 1), 112);
+                auto p = ui::GetCursorScreenPos();
+                ui::PushID(i);
+                if (button("##piece", 61, 60, brush == i && tool == 0)) {
+                    brush = i;
+                    tool = 0;
+                }
+                if (ui::IsItemActivated() && ui::IsMouseDown(0)) {
+                    dragging = brush = i;
+                    tool = 0;
+                }
+                if (ui::IsItemHovered())
+                    ui::SetTooltip("%s", palette[i].name);
+                if (icons[i])
+                    icon(i, p.x + 30, p.y + 30, 39);
+                else
+                    text(ui::GetWindowDrawList(), small, p.x + 21, p.y + 23, muted, to_string(i));
+                ui::PopID();
+            }
+        } else {
+            at(18, 112);
+            ui::BeginDisabled(terrainFirst == 0);
+            if (button("<##prev", 42, 60))
+                terrainFirst = std::max(0, terrainFirst - 8);
+            ui::EndDisabled();
+            at(1042, 112);
+            ui::BeginDisabled(terrainFirst + 8 >= int(choices.size()));
+            if (button(">##next", 42, 60))
+                terrainFirst += 8;
+            ui::EndDisabled();
+            bool built = false;
+            for (int i = 0; i < 8 && terrainFirst + i < int(choices.size()); i++) {
+                int b = choices[terrainFirst + i];
+                auto &t = tiles[b];
+                if (!t && !built) {
+                    t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                          256, 240);
+                    if (t) {
+                        Level sample;
+                        sample.base = l.base;
+                        sample.terrain.fill(b);
+                        terrain(sample, t, true);
+                    }
+                    built = true;
+                }
+                at(68 + i * 122, 112);
+                V a = ui::GetCursorScreenPos();
+                ui::PushID(b);
+                if (button("##brush", 116, 60, chunk == b))
+                    chunk = b;
+                ui::PopID();
+                if (t)
+                    ui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)t, {a.x + 4, a.y + 4},
+                                                      {a.x + 112, a.y + 56}, {0, 98.f / 240},
+                                                      {.5f, 200.f / 240});
+                if (ui::IsItemHovered()) {
+                    ui::BeginTooltip();
+                    label("Pieza " + to_string(b + 1));
+                    if (t)
+                        ui::Image((ImTextureID)(intptr_t)t, {192, 192}, {0, 64.f / 240},
+                                  {.5f, 192.f / 240});
+                    ui::EndTooltip();
+                }
+            }
         }
     }
-    void editor() {
-        nextIcon();
-        panel("##editor", (W - 1110) / 2, (H - 684) / 2, 1110, 684);
-        at(23, 24);
-        label("TALLER", gold, big);
-        at(265, 16);
-        if (button("Archivos", 120)) {
-            refresh();
-            scene = Files;
-        }
-        same();
-        if (button("Probar nivel", 152)) {
-            persist();
-            launch(Single, current);
-        }
-        same();
-        if (button("Desde aquí", 145)) {
-            persist();
-            launch(Single, current, nullptr, page * 2);
-        }
-        same();
-        if (button("Jugar campaña", 200, 38, true)) {
-            persist();
-            launch(Campaign);
-        }
-        same();
-        if (button("Salir y guardar", 167))
-            back();
-        at(23, 85);
-        label("CAMPAÑA", mint, small);
-        at(23, 117);
-        ui::BeginChild("order", {222, 282}, ImGuiChildFlags_Borders);
+    void order() {
+        at(808, 235);
+        ui::BeginChild("order", {276, 174}, ImGuiChildFlags_Borders);
         for (int i = 0; i < int(pack.size()); i++) {
             ui::PushID(i);
-            if (button(to_string(i + 1) + "   " + pack[i].name, 0, 36, i == current))
+            if (button(to_string(i + 1) + "  " + pack[i].name, 0, 32, i == current))
                 change(i);
             ui::PopID();
         }
         ui::EndChild();
-        at(23, 410);
+        at(808, 417);
         ui::BeginDisabled(pack.size() >= 32);
-        if (button("+ Nivel", 105)) {
+        if (button("+ Nivel", 132)) {
             pack.emplace_back();
             change(pack.size() - 1);
         }
         same();
-        if (button("Duplicar", 107)) {
+        if (button("Duplicar", 135)) {
             auto copy = pack[current];
             pack.insert(pack.begin() + current + 1, copy);
             change(current + 1);
         }
         ui::EndDisabled();
-        at(23, 457);
+        at(808, 463);
         ui::BeginDisabled(!current);
-        if (button("Subir", 105)) {
+        if (button("Subir", 132)) {
             std::swap(pack[current], pack[current - 1]);
             change(current - 1);
         }
         ui::EndDisabled();
         same();
         ui::BeginDisabled(current + 1 == int(pack.size()));
-        if (button("Bajar", 107)) {
+        if (button("Bajar", 135)) {
             std::swap(pack[current], pack[current + 1]);
             change(current + 1);
         }
         ui::EndDisabled();
-        at(23, 504);
-        if (button("Quitar nivel", 222))
+        at(808, 509);
+        if (button("Quitar", 132))
             ui::OpenPopup("Quitar nivel");
-        if (ui::BeginPopupModal("Quitar nivel", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            label("¿Quitar el nivel seleccionado?");
-            if (button("Quitar", 140)) {
-                pack.erase(pack.begin() + current);
-                if (pack.empty())
-                    pack.emplace_back();
-                change(0);
-                ui::CloseCurrentPopup();
-            }
-            same();
-            if (button("Cancelar", 140))
-                ui::CloseCurrentPopup();
-            ui::EndPopup();
-        }
-        at(23, 551);
-        if (button("Vaciar taller", 222))
-            ui::OpenPopup("Vaciar taller");
-        if (ui::BeginPopupModal("Vaciar taller", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            label("Se quitarán los niveles del taller. Los archivos exportados se conservan.");
-            if (button("Vaciar", 210)) {
-                pack = {Level{}};
-                change(0);
-                ui::CloseCurrentPopup();
-            }
-            same();
-            if (button("Cancelar", 210))
-                ui::CloseCurrentPopup();
-            ui::EndPopup();
-        }
-        at(23, 610);
-        if (button("Guardar taller", 222)) {
-            dirty = true;
-            persist();
-            if (!dirty)
-                toast("Taller guardado");
-        }
-        Level &l = pack[current];
-        at(265, 72);
-        char buf[49]{};
-        std::strncpy(buf, l.name.c_str(), 48);
-        ui::SetNextItemWidth(242);
-        if (ui::InputText("##name", buf, sizeof buf)) {
-            l.name = buf;
-            dirty = true;
-        }
         same();
-        ui::SetNextItemWidth(260);
-        if (ui::BeginCombo(
-                "##theme",
-                ("Ambiente   " + stage(l.base) + (l.base % 4 == 3 ? "   + jefe" : "")).c_str())) {
+        if (button("Vaciar", 135))
+            ui::OpenPopup("Vaciar taller");
+        for (int all = 0; all < 2; all++) {
+            if (ui::BeginPopupModal(all ? "Vaciar taller" : "Quitar nivel", nullptr,
+                                    ImGuiWindowFlags_AlwaysAutoResize)) {
+                label(all ? "¿Vaciar el taller? Los archivos exportados se conservan."
+                          : "¿Quitar el nivel seleccionado?");
+                if (button("Confirmar", 164)) {
+                    if (all)
+                        pack.clear();
+                    else
+                        pack.erase(pack.begin() + current);
+                    if (pack.empty())
+                        pack.emplace_back();
+                    change(0);
+                    ui::CloseCurrentPopup();
+                }
+                same();
+                if (button("Cancelar", 164))
+                    ui::CloseCurrentPopup();
+                ui::EndPopup();
+            }
+        }
+        at(808, 562);
+        label(to_string(pack.size()) + " / 32 niveles", muted);
+        at(808, 602);
+        if (button("Jugar campaña", 276, 54, true)) {
+            persist();
+            launch(Campaign);
+        }
+    }
+    void inspector(Level &l) {
+        at(808, 245);
+        label("AMBIENTE", mint, small);
+        at(808, 271);
+        ui::SetNextItemWidth(276);
+        if (ui::BeginCombo("##theme", ("Fase " + stage(l.base) + (l.boss() ? "   + jefe" : "")).c_str())) {
             for (int i = 0; i < 32; i++)
                 if (ui::Selectable((stage(i) + (i % 4 == 3 ? "   + jefe" : "")).c_str(), l.base == i)) {
                     edit();
@@ -1147,27 +1435,117 @@ struct App {
                 }
             ui::EndCombo();
         }
-        at(265, 116);
-        if (button("<", 48, 35) && page) {
-            page--;
-            preview = true;
+        at(808, 324);
+        label("LONGITUD", mint, small);
+        at(808, 347);
+        ui::SetNextItemWidth(276);
+        int n = l.pages;
+        if (ui::SliderInt("##length", &n, 4, Level::maxPages, "%d pantallas", ImGuiSliderFlags_AlwaysClamp))
+            resizeLevel(n);
+        if (!ui::IsItemActive())
+            resizing = false;
+        at(808, 391);
+        if (button("-##length", 52, 34))
+            resizeLevel(l.pages - 1);
+        same();
+        if (button("32 originales", 154, 34))
+            resizeLevel(32);
+        same();
+        if (button("+##length", 52, 34))
+            resizeLevel(l.pages + 1);
+        at(808, 442);
+        label("HERRAMIENTA", mint, small);
+        at(808, 468);
+        label(tool == 0   ? palette[brush].name
+              : tool == 1 ? "Pieza " + to_string(chunk + 1)
+              : tool == 2 ? "Mover y soltar"
+                          : "Borrador",
+              gold);
+        at(808, 496);
+        if (tool == 1) {
+            if (button("Trazado original", 276, 36)) {
+                edit();
+                for (int i = 0; i < l.chunks(); i++)
+                    l.terrain[i] = i % 64;
+                preview = true;
+            }
+            at(808, 539);
+            if (button("Rellenar con esta pieza", 276, 36)) {
+                edit();
+                l.terrain.fill(chunk);
+                preview = true;
+            }
+        } else {
+            label(tool == 2 ? "Arrastrá un objeto para" : "Arrastrá sobre la grilla", muted);
+            at(808, 522);
+            label(tool == 2 ? "cambiarlo de posición." : "para editar varias casillas.", muted);
+            at(808, 554);
+            ui::Checkbox("Mostrar grilla", &grid);
+        }
+        at(808, 608);
+        if (button("Probar desde aquí   F5", 276, 48, true)) {
+            persist();
+            launch(Single, current, nullptr, page * 2);
+        }
+    }
+    void editor() {
+        panel("##editor", (W - 1104) / 2, (H - 684) / 2, 1104, 684);
+        Level &l = pack[current];
+        bool ctrl = ui::GetIO().KeyCtrl;
+        if (!ui::GetIO().WantTextInput &&
+            !ui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+            if (ctrl && ui::IsKeyPressed(ImGuiKey_Z))
+                history(undo, redo);
+            if (ctrl && ui::IsKeyPressed(ImGuiKey_Y))
+                history(redo, undo);
+            if (ui::IsKeyPressed(ImGuiKey_PageUp))
+                jumpPage(page - 1);
+            if (ui::IsKeyPressed(ImGuiKey_PageDown))
+                jumpPage(page + 1);
+        }
+        at(18, 22);
+        label("TALLER", gold, big);
+        at(192, 14);
+        char buf[49]{};
+        std::strncpy(buf, l.name.c_str(), 48);
+        ui::SetNextItemWidth(270);
+        if (ui::InputText("##name", buf, sizeof buf)) {
+            l.name = buf;
+            dirty = true;
+        }
+        at(478, 12);
+        if (button("Guardar", 123, 40)) {
+            dirty = true;
+            persist();
+            if (!dirty)
+                toast("Taller guardado");
         }
         same();
-        ui::SetNextItemWidth(396);
-        int p = page + 1;
-        if (ui::SliderInt("##page", &p, 1, 32, "Pantalla %d de 32", ImGuiSliderFlags_AlwaysClamp)) {
-            page = p - 1;
-            preview = true;
+        if (button("Archivos", 128, 40)) {
+            refresh();
+            scene = Files;
         }
         same();
-        if (button(">", 48, 35) && page < 31) {
-            page++;
-            preview = true;
+        if (button("Probar nivel", 183, 40, true)) {
+            persist();
+            launch(Single, current);
         }
-        canvas(l);
-        at(265, 520);
+        same();
+        if (button("Volver", 141, 40))
+            back();
+        at(18, 64);
+        const char *tools[] = {"Objetos", "Terreno", "Mover", "Borrar"};
+        for (int i = 0; i < 4; i++) {
+            if (i)
+                same();
+            if (button(tools[i], 120, 38, tool == i)) {
+                moving = -1;
+                tool = i;
+            }
+        }
+        at(550, 64);
         ui::BeginDisabled(undo.empty());
-        if (button("Deshacer", 117))
+        if (button("Deshacer", 128))
             history(undo, redo);
         ui::EndDisabled();
         same();
@@ -1176,102 +1554,40 @@ struct App {
             history(redo, undo);
         ui::EndDisabled();
         same();
-        if (button("Copiar", 121)) {
+        if (button("Copiar", 116)) {
             clipboard = l;
             clipPage = page;
+            toast("Pantalla copiada");
         }
         same();
         ui::BeginDisabled(clipPage < 0);
-        if (button("Pegar", 127)) {
+        if (button("Pegar", 138)) {
             edit();
-            for (int i = 0; i < 16; i++) {
-                int n = page * 16 + i, m = clipPage * 16 + i;
-                if (n >= 8 && n < 508) {
-                    l.objects[n] = clipboard.objects[m];
-                    l.lift[n] = clipboard.lift[m];
+            for (int j = 0; j < 16; j++) {
+                int d = page * 16 + j, s = clipPage * 16 + j;
+                if (d >= 8 && d < l.columns() - 4) {
+                    l.objects[d] = clipboard.objects[s];
+                    l.lift[d] = clipboard.lift[s];
                 }
-                l.terrain[n / 8] = clipboard.terrain[m / 8];
+                l.terrain[d / 8] = clipboard.terrain[s / 8];
             }
             preview = true;
         }
         ui::EndDisabled();
-        at(265, 576);
-        label("Clic o arrastre para colocar. Botón derecho para borrar.", muted);
-        at(265, 606);
-        label("Los iconos indican la columna de aparición.", muted);
-        at(265, 633);
-        label("Probá el recorrido para comprobar saltos y alturas.", mint);
-        at(802, 73);
-        if (button("Objetos", 134, 36, !tool))
-            tool = 0;
+        tray(l);
+        timeline(l);
+        paint(l);
+        at(808, 188);
+        if (button("Nivel", 129, 39, !manager))
+            manager = false;
         same();
-        if (button("Terreno", 141, 36, tool))
-            tool = 1;
-        if (!tool) {
-            for (int i = 0; i < int(std::size(palette)); i++) {
-                at(802 + 145 * (i % 2), 124 + 44 * (i / 2));
-                V item = ui::GetCursorScreenPos();
-                if (button((i ? string("     ") : "") + palette[i].name, 138, 36, i == brush))
-                    brush = i;
-                icon(i, item.x + 19, item.y + 18, 24);
-            }
-            at(802, 533);
-            label("Elevación adicional", mint);
-            at(802, 564);
-            ui::SetNextItemWidth(282);
-            ui::SliderInt("##lift", &height, 0, 12, "%d bloques", ImGuiSliderFlags_AlwaysClamp);
-            at(802, 615);
-            label("Cada bloque suma 8 píxeles.", muted);
-        } else {
-            at(802, 128);
-            label("Piezas del ambiente", mint);
-            at(802, 157);
-            ui::BeginChild("tiles", {286, 319});
-            for (int i = 0; i < 64; i++) {
-                if (i % 4)
-                    same();
-                if (button(to_string(i + 1), 56, 30, chunk == i))
-                    chunk = i;
-                if (ui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-                    if (!swatch)
-                        swatch = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                                                   SDL_TEXTUREACCESS_STREAMING, 256, 240);
-                    if (swatch && (i != swatchChunk || swatchBase != l.base)) {
-                        swatchChunk = i;
-                        swatchBase = l.base;
-                        Level sample = l;
-                        sample.terrain.fill(i);
-                        terrain(sample, swatch);
-                    }
-                    if (swatch) {
-                        ui::BeginTooltip();
-                        ui::Image((ImTextureID)(intptr_t)swatch, {256, 172}, {0, 52.f / 240},
-                                  {1, 224.f / 240});
-                        ui::EndTooltip();
-                    }
-                }
-            }
-            ui::EndChild();
-            at(802, 490);
-            if (button("Usar trazado original", 282)) {
-                edit();
-                std::iota(l.terrain.begin(), l.terrain.end(), 0);
-                preview = true;
-            }
-            at(802, 540);
-            if (button("Rellenar con esta pieza", 282)) {
-                edit();
-                l.terrain.fill(chunk);
-                preview = true;
-            }
-            at(802, 600);
-            label("Elegí una pieza y hacé clic", muted);
-            at(802, 626);
-            label("en la mitad a reemplazar.", muted);
-        }
+        if (button("Campaña", 138, 39, manager))
+            manager = true;
+        if (manager)
+            order();
+        else
+            inspector(l);
     }
-    int clipPage = -1;
-    Level clipboard;
 };
 // Exercise the same persistence and mode routing as the on-screen menus,
 // using only a temporary directory created for --test.
@@ -1378,7 +1694,7 @@ static void setup() {
     font("Atkinson", 20);
     small = font("PressStart2P", 14);
     big = font("PressStart2P", 23);
-    title = font("PressStart2P", 52);
+
     auto &s = ui::GetStyle();
     s.WindowPadding = {24, 24};
     s.FramePadding = {8, 7};
@@ -1454,6 +1770,7 @@ static int play(bool test, string rom) {
         SDL_free(dir);
     }
     a.load();
+    a.loadCover();
     ui::CreateContext();
     setup();
     ImGui_ImplSDL2_InitForSDLRenderer(win, r);
@@ -1484,13 +1801,29 @@ static int play(bool test, string rom) {
                 if (frame == 10) {
                     while (a.scan < int(a.icons.size()))
                         a.nextIcon();
+                    a.pack[0].pages = 12;
+                    a.pack[0].objects[9] = 17;
+                    a.pack[0].objects[12] = 28;
                     a.pack[0].objects[11] = 16;
                     a.pack[0].objects[14] = 14;
                     a.unlocked = true;
                 }
             }
-            if (frame == 22)
+            if (frame == 19) {
+                a.scene = Editor;
+                a.manager = true;
+            }
+            if (frame == 20 || frame == 21) {
+                a.scene = Editor;
+                a.tool = 1;
+                a.manager = false;
+            }
+            if (frame == 22) {
+                a.cfg.aspect = 1;
+                a.cfg.normal.lives = 0;
+                a.cfg.rush.lives = 0;
                 a.launch(Main);
+            }
             if (frame == 310) {
                 require(a.game->active && a.game->cpu.GetRam()[6] != 0);
                 a.launch(Rush);
@@ -1501,6 +1834,40 @@ static int play(bool test, string rom) {
             }
             if (frame == 555) {
                 require(a.game->active && a.audio);
+                a.scene = Editor;
+                a.manager = false;
+                a.tool = 0;
+                a.preview = true;
+            }
+            if (frame == 558) {
+                require(a.pack[0].objects[10] == 16);
+            }
+            if (frame == 560) {
+                require(a.tool == 2);
+            }
+            if (frame == 564) {
+                require(a.pack[0].objects[13] == 16 && !a.pack[0].objects[10]);
+            }
+            if (frame == 566) {
+                require(!a.pack[0].objects[13]);
+            }
+            if (frame == 569) {
+                require(a.pack[0].objects[13] == 17);
+            }
+            if (frame == 571) {
+                require(a.pack[0].pages == 13);
+            }
+            if (frame == 572) {
+                a.tool = 1;
+            }
+            if (frame == 582) {
+                a.cfg.normal.lives = 3;
+                a.launch(Free, 1);
+            }
+            if (frame == 782) {
+                a.launch(Free, 2);
+            }
+            if (frame == 986) {
                 checkSessions(a);
                 std::puts("OK SDL Deluxe");
                 break;
@@ -1516,6 +1883,49 @@ static int play(bool test, string rom) {
         SDL_GetMouseState(&mx, &my);
         if (SDL_GetMouseFocus() == win)
             io.AddMousePosEvent(mx / scale, my / scale);
+        if (test && frame >= 555 && frame <= 571) {
+            io.ConfigInputTrickleEventQueue = false;
+            auto place = [&](int x, int y, int button, bool down) {
+                io.AddMousePosEvent(x, y);
+                io.AddMouseButtonEvent(button, down);
+            };
+            switch (frame) {
+            case 556:
+            case 557:
+                place(530, 296, 0, frame == 556);
+                break;
+            case 558:
+            case 559:
+                place(336, 88, 0, frame == 558);
+                break;
+            case 560:
+                place(530, 296, 0, true);
+                break;
+            case 561:
+                io.AddMousePosEvent(674, 315);
+                break;
+            case 562:
+                place(674, 315, 0, false);
+                break;
+            case 564:
+            case 565:
+                place(674, 315, 1, frame == 564);
+                break;
+            case 566:
+                place(121, 148, 0, true);
+                break;
+            case 567:
+                io.AddMousePosEvent(674, 315);
+                break;
+            case 568:
+                place(674, 315, 0, false);
+                break;
+            case 569:
+            case 570:
+                place(1066, 417, 0, frame == 569);
+                break;
+            }
+        }
         ui::NewFrame();
         if (a.scene == Play)
             a.tick(test ? (a.mode == Rush ? 0 : 128) : a.input());
@@ -1533,7 +1943,8 @@ static int play(bool test, string rom) {
         SDL_RenderSetScale(r, scale, scale);
         ImGui_ImplSDLRenderer2_RenderDrawData(ui::GetDrawData(), r);
         SDL_RenderSetScale(r, 1, 1);
-        if (test && (frame < 22 || frame == 275 || frame == 415 || frame == 530))
+        if (test && (frame < 22 || frame == 570 || frame == 581 || frame == 774 || frame == 978 ||
+                     frame == 65 || frame == 210 || frame == 275 || frame == 415 || frame == 530))
             capture(r, "deluxe" + to_string(frame));
         SDL_RenderPresent(r);
         frame++;
@@ -1549,8 +1960,9 @@ static int play(bool test, string rom) {
     }
     if (!test)
         a.persist();
-    if (a.swatch)
-        SDL_DestroyTexture(a.swatch);
+    for (auto t : a.tiles)
+        if (t)
+            SDL_DestroyTexture(t);
     for (auto t : a.icons)
         if (t)
             SDL_DestroyTexture(t);
@@ -1561,6 +1973,9 @@ static int play(bool test, string rom) {
     ImGui_ImplSDLRenderer2_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ui::DestroyContext();
+    SDL_DestroyTexture(a.editorTexture);
+    SDL_DestroyTexture(a.cover);
+    SDL_DestroyTexture(a.wideTexture);
     SDL_DestroyTexture(tex);
     SDL_DestroyRenderer(r);
     SDL_DestroyWindow(win);

@@ -64,13 +64,13 @@ inline Progress progressFile(const fs::path &path) {
 }
 inline string packText(const Pack &levels) {
     std::ostringstream out;
-    out << "AID-PACK-1 " << levels.size() << '\n';
+    out << "AID-PACK-2 " << levels.size() << '\n';
     for (auto &l : levels) {
-        out << std::quoted(l.name) << ' ' << l.base << '\n';
-        for (int c : l.terrain)
-            out << c << ' ';
+        out << std::quoted(l.name) << ' ' << l.base << ' ' << l.pages << '\n';
+        for (int b = 0; b < l.chunks(); ++b)
+            out << l.terrain[b] << ' ';
         out << '\n';
-        for (int i = 8; i < 508; i++)
+        for (int i = 8; i < l.columns() - 4; i++)
             if (l.objects[i])
                 out << i << ' ' << l.objects[i] << ' ' << l.lift[i] << '\n';
         out << "-1\n";
@@ -80,18 +80,22 @@ inline string packText(const Pack &levels) {
 inline Pack readPack(const fs::path &path) {
     require(fs::is_regular_file(path) && fs::file_size(path) < 524288);
     std::ifstream in(path);
-    header(in, "AID-PACK-1");
+    string version;
+    in >> version;
+    require(version == "AID-PACK-1" || version == "AID-PACK-2");
     Pack levels(readInt(in, 1, 32));
     for (auto &l : levels) {
         require(bool(in >> std::quoted(l.name)) && l.name.size() <= 48);
         for (unsigned char c : l.name)
             require(c >= 32);
         l.base = readInt(in, 0, 31);
-        for (int &c : l.terrain)
-            c = readInt(in, 0, 63);
+        if (version == "AID-PACK-2")
+            l.pages = readInt(in, 4, Level::maxPages);
+        for (int b = 0; b < l.chunks(); ++b)
+            l.terrain[b] = readInt(in, 0, 63);
         int last = 7;
         while (true) {
-            int i = readInt(in, -1, 507);
+            int i = readInt(in, -1, l.columns() - 5);
             if (i == -1)
                 break;
             require(i > last);
@@ -100,7 +104,7 @@ inline Pack readPack(const fs::path &path) {
             require(
                 std::any_of(std::begin(palette), std::end(palette), [&](Piece p) { return p.id == id; }));
             l.objects[i] = id;
-            l.lift[i] = readInt(in, 0, 12);
+            l.lift[i] = readInt(in, -9, 12);
         }
     }
     finish(in);
