@@ -1,0 +1,37 @@
+name: Publish Deluxe release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Check out compiled archives
+        uses: actions/checkout@v4
+        with:
+          ref: release-assets
+          path: release-assets
+      - name: Verify archives and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          for path in Path('release-assets').glob('AdventureIslandDeluxe-*.zip'):
+              with zipfile.ZipFile(path) as archive:
+                  assert archive.testzip() is None
+                  assert not any(name.lower().endswith('.nes') for name in archive.namelist())
+          PY
+          gh release create "$GITHUB_REF_NAME" release-assets/AdventureIslandDeluxe-{Windows-x64,Linux-x64,Fuente}.zip \
+            --title 'Adventure Island Deluxe · Actualización 2' \
+            --notes-file RELEASE-NOTES.md \
+            --verify-tag --latest
