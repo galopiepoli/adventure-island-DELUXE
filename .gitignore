@@ -6,3 +6,12 @@
 *.NES
 *.zip
 /capturas/
+/android/.gradle/
+/android/.cxx/
+/android/app/.cxx/
+/android/app/build/
+/android/build/
+/android/local.properties
+/android/app/jni/SDL
+/android/SDL2-2.32.8/
+/AdventureIslandDeluxe-Android.apk

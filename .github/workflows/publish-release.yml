@@ -26,12 +26,17 @@ jobs:
           python3 - <<'PY'
           import zipfile
           from pathlib import Path
-          for path in Path('release-assets').glob('AdventureIslandDeluxe-*.zip'):
+          for path in Path('release-assets').glob('AdventureIslandDeluxe-*'):
               with zipfile.ZipFile(path) as archive:
                   assert archive.testzip() is None
-                  assert not any(name.lower().endswith('.nes') for name in archive.namelist())
+                  assert not any(name.lower().endswith(('.nes', '.keystore', '.jks')) for name in archive.namelist())
+                  if path.suffix == '.apk':
+                      for abi in ['arm64-v8a', 'x86_64']:
+                          assert f'lib/{abi}/libmain.so' in archive.namelist()
           PY
+          (cd release-assets && sha256sum -c SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" release-assets/AdventureIslandDeluxe-{Windows-x64,Linux-x64,Fuente}.zip \
-            --title 'Adventure Island Deluxe · Actualización 2' \
+            release-assets/AdventureIslandDeluxe-Android.apk release-assets/SHA256SUMS \
+            --title "Adventure Island Deluxe $GITHUB_REF_NAME · Cooperativo local y Android" \
             --notes-file RELEASE-NOTES.md \
             --verify-tag --latest

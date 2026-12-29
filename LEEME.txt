@@ -1,4 +1,4 @@
-ADVENTURE ISLAND DELUXE · ACTUALIZACIÓN 2
+ADVENTURE ISLAND DELUXE · COOPERATIVO LOCAL
 Galo Nicolas Piepoli Thierry
 
 Extraé el paquete entero. Conservá la carpeta assets junto al ejecutable.
@@ -13,6 +13,15 @@ Necesitás SDL2 y las bibliotecas de ejecución de C++.
 En una terminal dentro de la carpeta extraída, ejecutá
 ./AdventureIslandDeluxe "/ruta/Adventure Island Classic (Europe).nes"
 Si hace falta, usá chmod +x AdventureIslandDeluxe.
+
+COOPERATIVO LOCAL
+En Multijugador, elegí 2 jugadores y dos paletas distintas. Guardá y elegí
+cualquier modo, incluidas las pruebas de nivel y campañas del taller.
+J1 usa flechas, X para saltar y Z para correr o atacar.
+J2 usa WASD, K para saltar, J para correr o atacar y O para pausar.
+Comparten cámara, vidas y energía. Lleguen juntos a la meta.
+En Deluxe Settings podés configurar los mandos y activar fuego amigo.
+Si hay un solo mando, podés asignarlo a J2.
 
 PANTALLA Y VIDAS
 Elegí 16:9 en Deluxe Settings para ampliar el terreno visible durante la

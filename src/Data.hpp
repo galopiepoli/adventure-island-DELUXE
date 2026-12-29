@@ -45,6 +45,10 @@ inline string serialize(const Progress &p) {
         << ' ' << p.cap;
     for (int i : p.score)
         out << ' ' << i;
+#ifndef __ANDROID__
+    if (p.partnerWeapon >= 0)
+        out << " P2 " << p.partnerWeapon << ' ' << p.partnerSkate;
+#endif
     return out.str() + "\n";
 }
 inline Progress progressFile(const fs::path &path) {
@@ -59,6 +63,14 @@ inline Progress progressFile(const fs::path &path) {
     p.cap = readInt(in, 12, 15);
     for (int &n : p.score)
         n = readInt(in, 0, 255);
+#ifndef __ANDROID__
+    in >> std::ws;
+    if (!in.eof()) {
+        header(in, "P2");
+        p.partnerWeapon = readInt(in, 0, 2);
+        p.partnerSkate = readInt(in, 0, 1);
+    }
+#endif
     finish(in);
     return p;
 }
@@ -101,8 +113,7 @@ inline Pack readPack(const fs::path &path) {
             require(i > last);
             last = i;
             int id = readInt(in, 1, 55);
-            require(
-                std::any_of(std::begin(palette), std::end(palette), [&](Piece p) { return p.id == id; }));
+            require(std::any_of(std::begin(palette), std::end(palette), [&](Piece p) { return p.id == id; }));
             l.objects[i] = id;
             l.lift[i] = readInt(in, -9, 12);
         }
@@ -116,6 +127,12 @@ struct Config {
     // SDL scancodes and raw joystick buttons, axes and hat.
     std::array<int, 9> keys{27, 29, 43, 40, 82, 81, 80, 79, 19};
     std::array<int, 9> pad{0, 1, 6, 7, 514, 515, 512, 513, 4};
+#ifndef __ANDROID__
+    bool coop = false, friendly = false, swapPads = false;
+    std::array<int, 2> skin{0, 1};
+    std::array<int, 9> keys2{14, 13, 24, 12, 26, 22, 4, 7, 18};
+    std::array<int, 9> pad2 = pad;
+#endif
     string encode() const {
         std::ostringstream out;
         out << "AID-PREFS-1 " << aspect << ' ' << volume << ' ' << full << '\n';
@@ -125,6 +142,12 @@ struct Config {
         for (auto a : {keys, pad})
             for (int k : a)
                 out << k << ' ';
+#ifndef __ANDROID__
+        out << "TEAM " << coop << ' ' << friendly << ' ' << swapPads << ' ' << skin[0] << ' ' << skin[1];
+        for (auto a : {keys2, pad2})
+            for (int k : a)
+                out << ' ' << k;
+#endif
         return out.str() + "\n";
     }
     static Config load(fs::path path) {
@@ -145,6 +168,22 @@ struct Config {
             k = readInt(in, 1, 511);
         for (int &k : c.pad)
             k = readInt(in, 0, 1023);
+#ifndef __ANDROID__
+        in >> std::ws;
+        if (!in.eof()) {
+            header(in, "TEAM");
+            c.coop = readInt(in, 0, 1);
+            c.friendly = readInt(in, 0, 1);
+            c.swapPads = readInt(in, 0, 1);
+            for (auto &i : c.skin)
+                i = readInt(in, 0, std::size(skins) - 1);
+            require(c.skin[0] != c.skin[1]);
+            for (auto &k : c.keys2)
+                k = readInt(in, 1, 511);
+            for (auto &k : c.pad2)
+                k = readInt(in, 0, 1023);
+        }
+#endif
         finish(in);
         return c;
     }

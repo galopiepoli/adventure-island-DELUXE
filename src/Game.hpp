@@ -17,6 +17,20 @@ class Game {
     struct Sprite {
         int x, y, tile, attr;
     };
+#ifndef __ANDROID__
+    struct Team {
+        std::array<byte, 2048> other{};
+        std::array<byte, 256> oam{};
+        std::array<byte, 16> owner{};
+        std::vector<Sprite> visible[2], pending[2];
+        unsigned input = 0;
+        int realX = -1, hit = 0, cursor = 0, used = 0, full = 0;
+        bool rider = false, retry = false, second = false, drawing = false;
+    } team;
+    void selectPlayer(bool);
+    void coopSite(unsigned, uint &, uint &, uint &);
+    void drawTeam(std::uint32_t *);
+#endif
     std::vector<Sprite> building, edges;
     int nextLives = 0, livesAt = 0, shownLives = 0;
     void castle(int area);
@@ -56,6 +70,15 @@ class Game {
     void begin(const deluxe::Run &);
     deluxe::Progress progress() const;
     void step(unsigned input);
+#ifndef __ANDROID__
+    void stepPair(unsigned one, unsigned two) {
+        team.input = two;
+        step(one | (two & (Start | Select)));
+    }
+    int player(int j, int index) const {
+        return (j != team.second) ? team.other.at(index) : cpu.GetRam()[index];
+    }
+#endif
     void render(std::uint32_t *pixels);
 };
 } // namespace Nes::Core

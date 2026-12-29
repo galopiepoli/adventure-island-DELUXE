@@ -19,10 +19,15 @@ all: $(BUILD)/AdventureIslandDeluxe$(EXE)
 generated/Island.cpp: tools/translate.py
 	@test -n "$(ROM_PATH)" || (echo 'Define ROM_PATH con la ruta de la ROM europea.'; exit 1)
 	python3 tools/translate.py "$(ROM_PATH)"
-$(CORE) $(BUILD)/src/Play.o $(BUILD)/tests/Deluxe.o $(BUILD)/tests/Compare.o: generated/Island.cpp
+$(CORE) $(BUILD)/src/Play.o $(BUILD)/tests/Deluxe.o $(BUILD)/tests/Coop.o $(BUILD)/tests/Compare.o: generated/Island.cpp
 $(BUILD)/AdventureIslandDeluxe$(EXE): $(CORE) $(BUILD)/src/Play.o $(GUI)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(SDL_LIBS)
 	cp -R assets $(@D)/
+.PHONY: check-coop
+check-coop: $(BUILD)/test-coop
+	$(BUILD)/test-coop
+$(BUILD)/test-coop: $(CORE) $(BUILD)/tests/Coop.o
+	$(CXX) $(LDFLAGS) -o $@ $^
 $(BUILD)/test-deluxe: $(CORE) $(BUILD)/tests/Deluxe.o
 	$(CXX) $(LDFLAGS) -o $@ $^
 $(BUILD)/test$(EXE): $(CORE) $(BUILD)/tests/Compare.o

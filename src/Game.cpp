@@ -110,6 +110,10 @@ void Game::render(std::uint32_t *pixels) {
     auto &src = ppu.GetScreen();
     for (unsigned i = 0; i < 256 * 240; ++i)
         pixels[i] = color(src.pixels[i]);
+#ifndef __ANDROID__
+    if (run.coop)
+        drawTeam(pixels);
+#endif
     if (livesAt && (camera.mask & 16))
         drawLives(pixels);
 }
@@ -170,6 +174,10 @@ void Game::changeRules(const deluxe::Rules &rules) {
     }
     if (old.drain != rules.drain)
         fractional = 0;
+#ifndef __ANDROID__
+    if (run.coop && old.weapon != rules.weapon)
+        team.other[0x6d] = rules.weapon;
+#endif
     if (old.weapon != rules.weapon)
         r[0x6d] = rules.weapon;
     if (run.rush && old.bossHealth != rules.bossHealth && !bossDown)
@@ -178,6 +186,13 @@ void Game::changeRules(const deluxe::Rules &rules) {
 }
 void Game::begin(const deluxe::Run &settings) {
     run = settings;
+#ifndef __ANDROID__
+    if (run.scenery)
+        run.coop = false;
+    if (run.coop && (run.skins[0] == run.skins[1] || unsigned(run.skins[0]) >= std::size(deluxe::skins) ||
+                     unsigned(run.skins[1]) >= std::size(deluxe::skins)))
+        throw std::runtime_error("Elegí dos paletas distintas");
+#endif
     ppu.EnableSpriteLimit(false);
     if (run.level)
         custom(*run.level);
@@ -193,6 +208,12 @@ deluxe::Progress Game::progress() const {
     p.stage = r[0x51] + 1;
     p.lives = run.rules.lives ? r[0x3f] : 0;
     p.weapon = r[0x6d];
+#ifndef __ANDROID__
+    if (run.coop) {
+        p.partnerWeapon = player(1, 0x6d);
+        p.partnerSkate = player(1, 0x6e);
+    }
+#endif
     p.bonus = r[0x529];
     p.skate = r[0x6e];
     p.cap = r[0x528];
@@ -200,9 +221,16 @@ deluxe::Progress Game::progress() const {
     return p;
 }
 
+#ifndef __ANDROID__
+#include "Coop.inc"
+#endif
 void Game::site(unsigned addr, uint &a, uint &x, uint &y, uint &pc) {
     auto &r = cpu.GetRam();
     const auto &rule = run.rules;
+#ifndef __ANDROID__
+    if (run.coop)
+        coopSite(addr, x, y, pc);
+#endif
     switch (addr) {
     case 0x8071: // The Deluxe menu has already handled Start.
         if (ending)
@@ -398,7 +426,14 @@ void Game::site(unsigned addr, uint &a, uint &x, uint &y, uint &pc) {
             pc = 0x89ec;
         break;
     case 0xc0bf:
-        fractional += rule.drain * ((r[0x75] & 128) ? 5 : 1);
+        fractional += rule.drain * (((r[0x75]
+#ifndef __ANDROID__
+                                      | (run.coop ? team.other[0x75] : 0)
+#endif
+                                          ) &
+                                     128)
+                                        ? 5
+                                        : 1);
         y = fractional / 2;
         fractional %= 2;
         pc = y ? 0xc0c5 : 0xc0d4;
@@ -505,8 +540,7 @@ void Game::panorama(std::uint32_t *out, Game &ahead, int left) {
             int y = tile.y + dy;
             if (y < 0 || y >= 240)
                 continue;
-            int addr =
-                ((camera.control & 8) ? 4096 : 0) + tile.tile * 16 + ((tile.attr & 128) ? 7 - dy : dy);
+            int addr = ((camera.control & 8) ? 4096 : 0) + tile.tile * 16 + ((tile.attr & 128) ? 7 - dy : dy);
             for (int dx = 0; dx < 8; dx++) {
                 int x = tile.x + dx + left;
                 if (x < 0 || x >= width || (tile.x >= 0 && x < left + 256))

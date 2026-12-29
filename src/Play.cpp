@@ -1,4 +1,6 @@
+#ifndef __ANDROID__
 #define SDL_MAIN_HANDLED
+#endif
 #define NOMINMAX
 #include <SDL.h>
 #include "Game.hpp"
@@ -11,6 +13,11 @@
 #include <memory>
 #include <cmath>
 #include <optional>
+#ifdef __ANDROID__
+#include <SDL_system.h>
+#include <jni.h>
+#include <unordered_map>
+#endif
 #ifdef _WIN32
 #include <windows.h>
 #include <commdlg.h>
@@ -139,6 +146,22 @@ static string padName(int code) {
         return "Eje " + to_string((code - 512) / 2 + 1) + (code % 2 ? " +" : " -");
     return "Cruceta " + to_string(code - 256);
 }
+#ifdef __ANDROID__
+static void androidCall(const char *method, const string *argument = nullptr) {
+    auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID id = env->GetMethodID(cls, method, argument ? "(Ljava/lang/String;)V" : "()V");
+    if (argument) {
+        jstring value = env->NewStringUTF(argument->c_str());
+        env->CallVoidMethod(activity, id, value);
+        env->DeleteLocalRef(value);
+    } else
+        env->CallVoidMethod(activity, id);
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+}
+#endif
 enum Scene {
     Home,
     Slots,
@@ -146,6 +169,9 @@ enum Scene {
     SelectStage,
     Settings,
     Controls,
+#ifndef __ANDROID__
+    TeamMenu,
+#endif
     Boss,
     Editor,
     Files,
@@ -161,6 +187,11 @@ struct App {
     SDL_Texture *screen;
     SDL_AudioDeviceID audio = 0;
     SDL_Joystick *joy = nullptr;
+#ifndef __ANDROID__
+    SDL_Joystick *joy2 = nullptr;
+    Scene teamBack = Home;
+#endif
+    int mapping = 0;
     string rom;
     fs::path dir;
     Config cfg;
@@ -176,6 +207,55 @@ struct App {
     Pack pack{Level{}};
     int current = 0, page = 0, brush = 1, tool = 0, chunk = 0;
     std::vector<Level> undo, redo;
+#ifdef __ANDROID__
+    std::unordered_map<SDL_FingerID, int> touches;
+    int touchAt(float x, float y) {
+        auto hit = [&](float cx, float cy, float r = 52) {
+            return (x - cx) * (x - cx) + (y - cy) * (y - cy) < r * r;
+        };
+        if (hit(W - 66, 62, 45))
+            return 256;
+        if (hit(85, H - 130))
+            return 1 << 6;
+        if (hit(215, H - 130))
+            return 1 << 7;
+        if (hit(150, H - 195))
+            return 1 << 4;
+        if (hit(150, H - 65))
+            return 1 << 5;
+        if (hit(W - 235, H - 87, 58))
+            return 1 << 1;
+        if (hit(W - 110, H - 155, 58))
+            return 1 << 0;
+        if (hit(W / 2 - 68, H - 50, 44))
+            return 1 << 2;
+        if (hit(W / 2 + 68, H - 50, 44))
+            return 1 << 3;
+        return 0;
+    }
+    void touchOverlay() {
+        auto d = ui::GetForegroundDrawList();
+        auto key = [&](float x, float y, float radius, const char *name, int bit) {
+            bool down = false;
+            for (auto &t : touches)
+                down |= bool(t.second & bit);
+            d->AddCircleFilled({x, y}, radius,
+                               down ? IM_COL32(255, 208, 80, 190) : IM_COL32(10, 24, 51, 135));
+            d->AddCircle({x, y}, radius, mint, 32, 2);
+            auto size = small->CalcTextSizeA(small->FontSize, 1000, 0, name);
+            text(d, small, x - size.x / 2, y - size.y / 2, paper, name);
+        };
+        key(85, H - 130, 43, "<", 1 << 6);
+        key(215, H - 130, 43, ">", 1 << 7);
+        key(150, H - 195, 43, "^", 1 << 4);
+        key(150, H - 65, 43, "v", 1 << 5);
+        key(W - 235, H - 87, 53, "B", 1 << 1);
+        key(W - 110, H - 155, 53, "A", 1 << 0);
+        key(W / 2 - 68, H - 50, 36, "SEL", 1 << 2);
+        key(W / 2 + 68, H - 50, 36, "START", 1 << 3);
+        key(W - 66, 62, 38, "II", 256);
+    }
+#endif
     bool preview = true;
     char filename[1024] = "Mi campaña";
     std::vector<fs::path> files;
@@ -200,8 +280,21 @@ struct App {
             SDL_JoystickClose(joy);
             joy = nullptr;
         }
+#ifdef __ANDROID__
         for (int i = 0; !joy && i < SDL_NumJoysticks(); i++)
             joy = SDL_JoystickOpen(i);
+#else
+        if (joy2 && !SDL_JoystickGetAttached(joy2)) {
+            SDL_JoystickClose(joy2);
+            joy2 = nullptr;
+        }
+        for (int i = 0; (!joy || !joy2) && i < SDL_NumJoysticks(); ++i) {
+            auto id = SDL_JoystickGetDeviceInstanceID(i);
+            if ((joy && SDL_JoystickInstanceID(joy) == id) || (joy2 && SDL_JoystickInstanceID(joy2) == id))
+                continue;
+            (joy ? joy2 : joy) = SDL_JoystickOpen(i);
+        }
+#endif
     }
     void full() { SDL_SetWindowFullscreen(window, cfg.full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0); }
     void load() {
@@ -242,6 +335,11 @@ struct App {
         round = n;
         won = 0;
         Run q;
+#ifndef __ANDROID__
+        q.coop = cfg.coop;
+        q.friendly = cfg.friendly;
+        q.skins = cfg.skin;
+#endif
         q.rush = m == Rush;
         q.rules = q.rush ? cfg.rush : cfg.normal;
         if (m == Single || m == Campaign) {
@@ -259,6 +357,10 @@ struct App {
                 q.start.cap = 12;
                 q.start.stage = q.rush ? n * 4 + 3 : q.level->base;
                 q.start.weapon = 0;
+#ifndef __ANDROID__
+                q.start.partnerWeapon = -1;
+                q.start.partnerSkate = 0;
+#endif
             }
             if (!p->lives && q.rules.lives)
                 q.start.lives = q.rules.lives;
@@ -289,6 +391,16 @@ struct App {
         case Pause:
             scene = Play;
             break;
+#ifndef __ANDROID__
+        case TeamMenu:
+            if (teamBack == Settings && settingsBack == Pause) {
+                game->run.friendly = cfg.friendly;
+                game->run.skins = cfg.skin;
+            }
+            scene = teamBack;
+            persist();
+            break;
+#endif
         case Controls:
             scene = Settings;
             persist();
@@ -314,7 +426,29 @@ struct App {
             break;
         }
     }
-    bool held(int code) {
+    auto &keysFor(int player) {
+#ifndef __ANDROID__
+        if (player)
+            return cfg.keys2;
+#endif
+        return cfg.keys;
+    }
+    auto &padFor(int player) {
+#ifndef __ANDROID__
+        if (player)
+            return cfg.pad2;
+#endif
+        return cfg.pad;
+    }
+    SDL_Joystick *deviceFor(int player) {
+#ifndef __ANDROID__
+        if (bool(player) != (cfg.coop && cfg.swapPads))
+            return joy2;
+#endif
+        return joy;
+    }
+    bool held(int code, int player = 0) {
+        auto joy = deviceFor(player);
         if (!joy)
             return false;
         if (code < 256)
@@ -323,12 +457,16 @@ struct App {
             return SDL_JoystickGetHat(joy, 0) & (code - 256);
         return SDL_JoystickGetAxis(joy, (code - 512) / 2) * (code % 2 ? 1 : -1) > 16000;
     }
-    int input() {
+    int input(int player = 0) {
         int mask = 0;
         auto keys = SDL_GetKeyboardState(nullptr);
         for (int i = 0; i < 8; i++)
-            if (keys[cfg.keys[i]] || held(cfg.pad[i]))
+            if (keys[keysFor(player)[i]] || held(padFor(player)[i], player))
                 mask |= 1 << i;
+#ifdef __ANDROID__
+        for (auto &touch : touches)
+            mask |= touch.second & 255;
+#endif
         if ((mask & 48) == 48)
             mask &= ~48;
         if ((mask & 192) == 192)
@@ -336,7 +474,15 @@ struct App {
         return mask;
     }
     void bind(int code) {
-        auto &a = binding < 9 ? cfg.keys : cfg.pad;
+        auto &a = binding < 9 ? keysFor(mapping) : padFor(mapping);
+#ifndef __ANDROID__
+        if (binding < 9) {
+            auto &other = keysFor(!mapping);
+            auto duplicate = std::find(other.begin(), other.end(), code);
+            if (duplicate != other.end())
+                std::swap(*duplicate, a[binding]);
+        }
+#endif
         auto it = std::find(a.begin(), a.end(), code);
         if (it != a.end())
             std::swap(*it, a[binding % 9]);
@@ -346,6 +492,32 @@ struct App {
         persist();
     }
     void event(SDL_Event &e) {
+#ifdef __ANDROID__
+        if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND) {
+            if (scene == Play)
+                scene = Pause;
+            touches.clear();
+            persist();
+        }
+        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_AC_BACK) {
+            if (!e.key.repeat)
+                back();
+            return;
+        }
+        if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) {
+            if (e.type == SDL_FINGERUP)
+                touches.erase(e.tfinger.fingerId);
+            else if (scene == Play) {
+                int key = touchAt(e.tfinger.x * W, e.tfinger.y * H);
+                if (key == 256) {
+                    if (e.type == SDL_FINGERDOWN)
+                        back();
+                    touches.erase(e.tfinger.fingerId);
+                } else
+                    touches[e.tfinger.fingerId] = key;
+            }
+        }
+#endif
         if (e.type == SDL_QUIT)
             quit = true;
         if (e.type == SDL_JOYDEVICEADDED || e.type == SDL_JOYDEVICEREMOVED)
@@ -377,11 +549,20 @@ struct App {
                 back();
             return;
         }
+        auto isPad = [&](int j) {
+            auto dev = deviceFor(j);
+            if (!dev)
+                return false;
+            auto id = SDL_JoystickInstanceID(dev);
+            return (e.type == SDL_JOYBUTTONDOWN && e.jbutton.which == id) ||
+                   (e.type == SDL_JOYAXISMOTION && e.jaxis.which == id) ||
+                   (e.type == SDL_JOYHATMOTION && e.jhat.which == id);
+        };
         if (binding >= 0) {
             if (binding < 9 && key && e.key.keysym.scancode && e.key.keysym.scancode != SDL_SCANCODE_F11 &&
                 e.key.keysym.scancode != SDL_SCANCODE_F5)
                 bind(e.key.keysym.scancode);
-            else if (binding >= 9) {
+            else if (binding >= 9 && isPad(mapping)) {
                 if (e.type == SDL_JOYBUTTONDOWN)
                     bind(e.jbutton.button);
                 if (e.type == SDL_JOYAXISMOTION && std::abs(int(e.jaxis.value)) > 23500)
@@ -397,26 +578,45 @@ struct App {
             persist();
             return;
         }
-        if ((scene == Play || scene == Pause) &&
-            ((key && e.key.keysym.scancode == cfg.keys[8]) ||
-             (e.type == SDL_JOYBUTTONDOWN && e.jbutton.button == cfg.pad[8]) ||
-             (e.type == SDL_JOYHATMOTION && e.jhat.value + 256 == cfg.pad[8]) ||
-             (e.type == SDL_JOYAXISMOTION && cfg.pad[8] >= 512 && held(cfg.pad[8]) &&
-              e.jaxis.axis == (cfg.pad[8] - 512) / 2 && !pauseHeld))) {
-            back();
-            pauseHeld = true;
+        if (scene != Play && scene != Pause)
             return;
+        int players = 1;
+#ifndef __ANDROID__
+        if (game->run.coop)
+            players = 2;
+#endif
+        for (int j = 0; j < players; j++) {
+            int code = padFor(j)[8];
+            bool pressed = key && e.key.keysym.scancode == keysFor(j)[8];
+            if (isPad(j)) {
+                if (e.type == SDL_JOYBUTTONDOWN)
+                    pressed = e.jbutton.button == code;
+                if (e.type == SDL_JOYHATMOTION)
+                    pressed = e.jhat.value + 256 == code;
+                if (e.type == SDL_JOYAXISMOTION && code >= 512 && e.jaxis.axis == (code - 512) / 2) {
+                    bool down = held(code, j);
+                    pressed = down && !pauseHeld[j];
+                    pauseHeld[j] = down;
+                }
+            }
+            if (pressed) {
+                back();
+                return;
+            }
         }
-        if (e.type == SDL_JOYAXISMOTION && !held(cfg.pad[8]))
-            pauseHeld = false;
     }
-    bool pauseHeld = false;
+    bool pauseHeld[2]{};
     void finishRun(string msg) {
         result = msg;
         scene = Finish;
     }
-    void tick(int mask) {
-        game->step(mask);
+    void tick(int mask, int partner = -1) {
+#ifndef __ANDROID__
+        if (game->run.coop)
+            game->stepPair(mask, partner < 0 ? input(1) : partner);
+        else
+#endif
+            game->step(mask);
         if (audio && SDL_GetQueuedAudioSize(audio) < 6000) {
             for (unsigned i = 0; i < game->count; i++)
                 game->audio[i] = game->audio[i] * cfg.volume / 100;
@@ -584,12 +784,19 @@ struct App {
                                    "TALLER DE NIVELES",
                                    "SELECTOR DE NIVELES",
                                    "Deluxe Settings",
+#ifndef __ANDROID__
+                                   cfg.coop ? "COOPERATIVO   [2J]" : "MULTIJUGADOR",
+#endif
                                    "CRÉDITOS",
                                    "SALIR"};
-            Scene targets[] = {Slots, Boss, Editor, SelectStage, Settings, Credits, Home};
-            for (int i = 0; i < 7; i++) {
+            Scene targets[] = {Slots,    Boss, Editor, SelectStage, Settings,
+#ifndef __ANDROID__
+                               TeamMenu,
+#endif
+                               Credits,  Home};
+            for (int i = 0; i < int(std::size(targets)); i++) {
                 bool locked = i == 3 && !unlocked;
-                at(65, 9 + i * 38);
+                at(65, 5 + i * (272 / int(std::size(targets))));
                 ui::BeginDisabled(locked);
                 ui::PushID(i);
                 bool choose = ui::InvisibleButton("##option", {478, 34}, ImGuiButtonFlags_EnableNav);
@@ -610,10 +817,13 @@ struct App {
                              : paper,
                      name);
                 if (choose) {
-                    if (i == 6)
+                    if (targets[i] == Home)
                         quit = true;
                     else {
                         scene = targets[i];
+#ifndef __ANDROID__
+                        teamBack = Home;
+#endif
                         settingsBack = Home;
                     }
                 }
@@ -722,8 +932,20 @@ struct App {
                 cfg.full = f;
                 full();
             }
+#ifndef __ANDROID__
+            if (button("Teclado y mandos", 279)) {
+                mapping = 0;
+                scene = Controls;
+            }
+            same();
+            if (button("Cooperativo / fuego amigo")) {
+                teamBack = Settings;
+                scene = TeamMenu;
+            }
+#else
             if (button("Configurar teclado y joystick"))
                 scene = Controls;
+#endif
             gap(3);
             bool rushSettings = settingsBack == Pause && mode == Rush;
             label(rushSettings ? "BOSS RUSH" : "DIFICULTAD", mint, small);
@@ -744,9 +966,69 @@ struct App {
                 back();
             break;
         }
+#ifndef __ANDROID__
+        case TeamMenu: {
+            center(826, 600);
+            heading("COOPERATIVO LOCAL");
+            bool live = teamBack == Settings && settingsBack == Pause;
+            ui::BeginDisabled(live);
+            if (button("1 jugador", 381, 44, !cfg.coop))
+                cfg.coop = false;
+            same();
+            if (button("2 jugadores", 0, 44, cfg.coop))
+                cfg.coop = true;
+            ui::EndDisabled();
+            label(live ? "Para cambiar la cantidad de jugadores, volvé al título."
+                       : "El modo elegido se aplica a la campaña, Boss Rush, el selector y el taller.",
+                  muted);
+            gap();
+            for (int j = 0; j < 2; j++) {
+                ui::PushID(j);
+                label("J" + to_string(j + 1) + "   " + skins[cfg.skin[j]].name, j ? mint : gold, small);
+                for (int k = 0; k < int(std::size(skins)); k++) {
+                    if (k)
+                        same();
+                    ui::PushID(k);
+                    bool taken = cfg.skin[1 - j] == k;
+                    ui::BeginDisabled(taken);
+                    auto pos = ui::GetCursorScreenPos();
+                    if (button(skins[k].name, 121, 49, cfg.skin[j] == k))
+                        cfg.skin[j] = k;
+                    for (int c = 0; c < 3; ++c) {
+                        auto rgb = skins[k].colors[c];
+                        box(ui::GetWindowDrawList(), pos.x + 6 + c * 36, pos.y + 38, 36, 6,
+                            IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, taken ? 65 : 255));
+                    }
+                    ui::EndDisabled();
+                    ui::PopID();
+                }
+                ui::PopID();
+                gap(3);
+            }
+            label("Vidas y energía compartidas. Avancen juntos para mover la cámara.", paper);
+            ui::Checkbox("Fuego amigo   /   Los proyectiles pueden dañar al compañero", &cfg.friendly);
+            ui::Checkbox("Asignar el primer mando a J2 y el segundo a J1", &cfg.swapPads);
+            label("Podés cambiar las teclas y los botones en Deluxe Settings.", muted);
+            gap();
+            if (button("Guardar y volver", 0, 46, true))
+                back();
+            break;
+        }
+#endif
         case Controls: {
             center(710, 660);
+#ifndef __ANDROID__
+            ui::BeginDisabled(binding >= 0);
+            if (button("Controles J1", 320, 34, !mapping))
+                mapping = 0;
+            same();
+            if (button("Controles J2", 0, 34, mapping))
+                mapping = 1;
+            ui::EndDisabled();
+#else
             heading("CONTROLES");
+#endif
+            auto joy = deviceFor(mapping);
             label(joy ? string("Joystick   /   ") + SDL_JoystickName(joy)
                       : "Conectá un joystick para asignar sus botones o ejes.",
                   muted);
@@ -757,17 +1039,20 @@ struct App {
                 ui::PushID(i);
                 label(actions[i]);
                 ui::SameLine(208);
-                if (button(string(SDL_GetScancodeName(SDL_Scancode(cfg.keys[i]))) + "##k", 220, 34))
+                if (button(string(SDL_GetScancodeName(SDL_Scancode(keysFor(mapping)[i]))) + "##k", 220, 34))
                     binding = i;
                 same();
-                if (button(padName(cfg.pad[i]) + "##p", 0, 34))
+                if (button(padName(padFor(mapping)[i]) + "##p", 0, 34))
                     binding = i + 9;
                 ui::PopID();
             }
             gap();
-            if (button("Restablecer", 300)) {
+            if (button("Restablecer teclados y mando", 300)) {
                 cfg.keys = Config{}.keys;
-                cfg.pad = Config{}.pad;
+                padFor(mapping) = Config{}.pad;
+#ifndef __ANDROID__
+                cfg.keys2 = Config{}.keys2;
+#endif
             }
             same();
             if (button("Guardar y volver", 0, 38, true))
@@ -900,9 +1185,15 @@ struct App {
         for (int n = 0; n < 10000; n++) {
             p = dir / fs::u8path(s + (n ? " (" + to_string(n) + ")" : "") + (all ? ".aic" : ".ail"));
             if (!fs::exists(p)) {
-                save(p, packText(all ? pack : Pack{pack[current]}),
-                     "Guardado en " + p.filename().u8string());
+                bool saved = save(p, packText(all ? pack : Pack{pack[current]}),
+                                  "Guardado en " + p.filename().u8string());
                 refresh();
+#ifdef __ANDROID__
+                if (saved) {
+                    string path = p.u8string();
+                    androidCall("exportPack", &path);
+                }
+#endif
                 return;
             }
         }
@@ -921,6 +1212,10 @@ struct App {
         same();
         if (button("Importar ruta"))
             importPack(fs::u8path(filename));
+#ifdef __ANDROID__
+        if (button("Elegir archivo del teléfono"))
+            androidCall("requestPack");
+#endif
         gap();
         label("Hacé clic en un archivo para añadirlo al final de la lista.", mint);
         ui::BeginChild("list", {0, 205}, ImGuiChildFlags_Borders);
@@ -1241,8 +1536,7 @@ struct App {
             int u = page * 16 + k, p = piece(l.objects[u]);
             if (!valid(u) || !p || u == moving)
                 continue;
-            float x = a.x + 48 * k + 24,
-                  y = a.y + std::clamp((anchor(p) - 64 - l.lift[u] * 8) * 3, 18, 366);
+            float x = a.x + 48 * k + 24, y = a.y + std::clamp((anchor(p) - 64 - l.lift[u] * 8) * 3, 18, 366);
             d->AddCircleFilled({x, y}, 22, IM_COL32(10, 24, 51, 100));
             if (icons[p])
                 icon(p, x, y, 41);
@@ -1259,8 +1553,7 @@ struct App {
         d->PopClipRect();
         if (dragging && icons[dragging] && ui::IsMouseDragging(0)) {
             ui::GetForegroundDrawList()->AddImage((ImTextureID)(intptr_t)icons[dragging],
-                                                  {mouse.x - 18, mouse.y - 18},
-                                                  {mouse.x + 18, mouse.y + 18});
+                                                  {mouse.x - 18, mouse.y - 18}, {mouse.x + 18, mouse.y + 18});
         }
         if (inside && tool == 2)
             ui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -1342,8 +1635,7 @@ struct App {
                     ui::BeginTooltip();
                     label("Pieza " + to_string(b + 1));
                     if (t)
-                        ui::Image((ImTextureID)(intptr_t)t, {192, 192}, {0, 64.f / 240},
-                                  {.5f, 192.f / 240});
+                        ui::Image((ImTextureID)(intptr_t)t, {192, 192}, {0, 64.f / 240}, {.5f, 192.f / 240});
                     ui::EndTooltip();
                 }
             }
@@ -1673,6 +1965,37 @@ static void checkSessions(App &a) {
         SDL_JoystickDetachVirtual(device);
         a.connect();
     }
+#ifndef __ANDROID__
+    if (!a.joy && !a.joy2) {
+        int one = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 2, 10, 1);
+        int two = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 2, 10, 1);
+        a.connect();
+        require(a.joy && a.joy2);
+        a.cfg.coop = true;
+        SDL_JoystickSetVirtualButton(a.joy, 0, 1);
+        SDL_JoystickSetVirtualButton(a.joy2, 1, 1);
+        SDL_JoystickUpdate();
+        require(a.input() == 1 && a.input(1) == 2);
+        a.cfg.swapPads = true;
+        require(a.input() == 2 && a.input(1) == 1);
+        SDL_JoystickDetachVirtual(two);
+        SDL_JoystickDetachVirtual(one);
+        a.connect();
+    }
+    a.cfg.coop = true;
+    a.cfg.skin = {3, 4};
+    a.persist();
+    require(Config::load(a.dir / "settings.ini").encode() == a.cfg.encode());
+    for (auto mode : {Main, Free, Single, Campaign, Rush}) {
+        a.launch(mode);
+        for (int t = 0; t < 205; ++t)
+            a.tick(0, 0);
+        require(a.game->run.coop && a.game->active && a.game->player(1, 0x584) != a.game->player(0, 0x584));
+    }
+    a.launch(Main);
+    signal(false);
+    require(progressFile(a.slotPath(a.slot)).partnerWeapon >= 0);
+#endif
     std::puts("OK files, unlock, boss rush, joystick");
 }
 static void setup() {
@@ -1683,6 +2006,21 @@ static void setup() {
     string root = path ? path : "./";
     SDL_free(path);
     auto font = [&](const char *name, float size) {
+#ifdef __ANDROID__
+        string asset = string("assets/") + name + ".ttf";
+        SDL_RWops *rw = SDL_RWFromFile(asset.c_str(), "rb");
+        if (!rw)
+            throw std::runtime_error("Falta la fuente " + asset);
+        auto length = SDL_RWsize(rw);
+        void *data = IM_ALLOC(size_t(length));
+        if (SDL_RWread(rw, data, 1, size_t(length)) != size_t(length)) {
+            SDL_RWclose(rw);
+            IM_FREE(data);
+            throw std::runtime_error("No se pudo abrir " + asset);
+        }
+        SDL_RWclose(rw);
+        return io.Fonts->AddFontFromMemoryTTF(data, int(length), size);
+#else
         auto file = root + "assets/" + name + ".ttf";
         if (!fs::exists(fs::u8path(file)))
             throw std::runtime_error("Falta la fuente " + file);
@@ -1690,6 +2028,7 @@ static void setup() {
         if (!f)
             throw std::runtime_error("No se pudo abrir " + file);
         return f;
+#endif
     };
     font("Atkinson", 20);
     small = font("PressStart2P", 14);
@@ -1728,14 +2067,18 @@ static void capture(SDL_Renderer *r, string name) {
 }
 static int play(bool test, string rom) {
     SDL_SetMainReady();
+#ifdef __ANDROID__
+    SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
     if (test)
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER))
         throw std::runtime_error(SDL_GetError());
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     auto win =
-        SDL_CreateWindow("Adventure Island Deluxe", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1120,
-                         700, SDL_WINDOW_RESIZABLE | (test ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN));
+        SDL_CreateWindow("Adventure Island Deluxe", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1120, 700,
+                         SDL_WINDOW_RESIZABLE | (test ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN));
     if (!win)
         throw std::runtime_error(SDL_GetError());
     SDL_SetWindowMinimumSize(win, 800, 500);
@@ -1747,7 +2090,8 @@ static int play(bool test, string rom) {
     auto tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 256, 240);
     if (!tex)
         throw std::runtime_error(SDL_GetError());
-    App a{win, r, tex};
+    std::unique_ptr<App> app(new App{win, r, tex});
+    auto &a = *app;
     a.rom = rom;
     SDL_AudioSpec spec{};
     spec.freq = Game::rate;
@@ -1796,6 +2140,12 @@ static int play(bool test, string rom) {
             a.event(e);
         }
         if (test) {
+#ifndef __ANDROID__
+            if (frame == 23)
+                a.scene = TeamMenu;
+            if (frame == 24)
+                a.launch(Main);
+#endif
             if (frame < 22) {
                 a.scene = tests[frame / 2];
                 if (frame == 10) {
@@ -1934,6 +2284,16 @@ static int play(bool test, string rom) {
         else
             background();
         a.menu();
+#ifdef __ANDROID__
+        if (a.scene == Play)
+            a.touchOverlay();
+        else
+            a.touches.clear();
+        if (io.WantTextInput && !SDL_IsTextInputActive())
+            SDL_StartTextInput();
+        if (!io.WantTextInput && SDL_IsTextInputActive())
+            SDL_StopTextInput();
+#endif
         if (a.until && !SDL_TICKS_PASSED(SDL_GetTicks(), a.until)) {
             auto d = ui::GetForegroundDrawList();
             box(d, 0, H - 46, W, 46, ink);
@@ -1943,7 +2303,7 @@ static int play(bool test, string rom) {
         SDL_RenderSetScale(r, scale, scale);
         ImGui_ImplSDLRenderer2_RenderDrawData(ui::GetDrawData(), r);
         SDL_RenderSetScale(r, 1, 1);
-        if (test && (frame < 22 || frame == 570 || frame == 581 || frame == 774 || frame == 978 ||
+        if (test && (frame < 24 || frame == 570 || frame == 581 || frame == 774 || frame == 978 ||
                      frame == 65 || frame == 210 || frame == 275 || frame == 415 || frame == 530))
             capture(r, "deluxe" + to_string(frame));
         SDL_RenderPresent(r);
@@ -1968,6 +2328,10 @@ static int play(bool test, string rom) {
             SDL_DestroyTexture(t);
     if (a.joy)
         SDL_JoystickClose(a.joy);
+#ifndef __ANDROID__
+    if (a.joy2)
+        SDL_JoystickClose(a.joy2);
+#endif
     if (a.audio)
         SDL_CloseAudioDevice(a.audio);
     ImGui_ImplSDLRenderer2_Shutdown();
@@ -1989,7 +2353,11 @@ int main(int argc, char **argv) {
             rom = s;
     } else if (argc > 1)
         rom = argv[1];
-#ifdef _WIN32
+#ifdef __ANDROID__
+    else {
+        return 1;
+    }
+#elif defined(_WIN32)
     else {
         wchar_t path[32768]{};
         OPENFILENAMEW dlg{};

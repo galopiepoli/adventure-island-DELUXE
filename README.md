@@ -1,12 +1,36 @@
-# Adventure Island Deluxe · Actualización 2
+# Adventure Island Deluxe · Cooperativo local
 
 **Galo Nicolas Piepoli Thierry**
 
-[Descargar la última versión para Windows y Linux](https://github.com/galopiepoli/adventure-island-DELUXE/releases/latest)
+Windows x64 y Linux x64 admiten uno o dos jugadores. Android es individual.
+
+[Descargar para Windows, Linux y Android](https://github.com/galopiepoli/adventure-island-DELUXE/releases/latest) · [Guía de Android](android/README.md)
+
+Para jugar necesitás tu copia de `Adventure Island Classic (Europe).nes`. La ROM se selecciona al iniciar.
 
 ![Portada, Boss Rush, editor y juego panorámico](docs/deluxe.png)
 
-Derivación para Windows y Linux del [port en C++ de Adventure Island Classic](https://github.com/galopiepoli/Adventure-Island-Nes-C-). Conserva el motor PAL y añade una portada, menús en español, un taller de niveles, Boss Rush y tres partidas de campaña.
+Derivación para Windows, Linux y Android del [port en C++ de Adventure Island Classic](https://github.com/galopiepoli/Adventure-Island-Nes-C-). Conserva el motor PAL y añade una portada, menús en español, un taller de niveles, Boss Rush y tres partidas de campaña. El [port de Android](android/README.md) incorpora controles táctiles y selección de ROM mediante Android.
+
+## Jugar en cooperativo
+
+En la pantalla de título, abrí **Multijugador**, elegí **2 jugadores** y asigná una paleta diferente a cada uno. Guardá y abrí la campaña, el selector de fases, Boss Rush o el taller. En el taller, **Probar nivel**, **F5** y **Jugar campaña** usan el mismo ajuste. Para volver a jugar solo, elegí **Cooperativo [2J] → 1 jugador**.
+
+| Acción | J1 | J2 |
+|---|---|---|
+| Moverse | Flechas | W A S D |
+| Saltar | X | K |
+| Correr o atacar | Z | J |
+| Select / Start | Tab / Enter | U / I |
+| Pausar | P | O |
+
+En **Deluxe Settings → Teclado y mandos** podés configurar cada jugador por separado. El primer mando corresponde a J1 y el segundo a J2. Para jugar con teclado y un solo mando, podés asignar el primero a J2 en el menú del cooperativo. Esc abre la pausa para ambos.
+
+Los jugadores comparten vidas, puntos, energía y cámara. La cámara sigue el punto medio y se detiene si alguien queda rezagado. Los dos tienen que llegar a la meta. Si uno muere, el equipo pierde una vida y vuelve a empezar desde el punto de control. El arma y la patineta pertenecen a quien las recoge. Al superar un nivel de la campaña se guarda también el equipo de J2. Las partidas individuales anteriores siguen siendo compatibles.
+
+En **Deluxe Settings → Cooperativo / fuego amigo**, incluso desde la pausa, podés cambiar las paletas y permitir que los proyectiles dañen al compañero. El fuego amigo viene desactivado. Hay seis paletas y la ya elegida por el otro jugador queda bloqueada. La cantidad de jugadores se elige desde el título.
+
+![Opciones del cooperativo local](docs/cooperativo.png)
 
 ## Novedades
 
@@ -90,6 +114,7 @@ Con `ROM_PATH` definido, ejecutá las siguientes pruebas.
 | Comando | Cobertura |
 |---|---|
 | `make check-all` | Compara el motor base con la referencia Nestopia en 44 escenarios y 62.900 cuadros, con las extensiones desactivadas. |
+| `make check-coop` | Verifica las 32 entradas, jefes con disparos de J2, salto independiente, cámara, daño, energía y recorridos de 4 y 60 pantallas. |
 | `make check-deluxe` | Derrota a los ocho jefes con resistencia reducida, prueba las entradas y transiciones de las 32 fases, la reanudación, la energía, la muerte, los cambios de reglas durante la partida, la imagen panorámica en 14 escenas y recorridos personalizados de 4, 6, 45 y 60 pantallas. |
 | `make check-sdl` | Simula pintar, mover, borrar, arrastrar desde la paleta y cambiar la longitud. Prueba la persistencia de los tres archivos, el bloqueo del selector, los formatos del taller, el recorrido completo de Boss Rush y un joystick virtual si no hay uno conectado. |
 
