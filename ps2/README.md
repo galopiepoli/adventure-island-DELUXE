@@ -102,6 +102,6 @@ En PCSX2 2.8.2 con Game Center PS2 BIOS 0.1.1, el diagnóstico usó el motor R59
 | Primer jefe en cooperativo | 398 | 1124d260 |
 | Nivel de 60 pantallas | 300 | 419dd4f3 |
 
-La prueba aislada no usó el arranque normal, la presentación de SDL, los archivos externos, el sonido ni los mandos físicos. Con la BIOS libre, PCSX2 ejecutó el ELF de distribución desde una ISO y se detuvo antes del menú con una excepción R3000A del IOP. Play! 0.70 también se cerró antes del menú. Queda pendiente comprobar la causa con una BIOS de consola. No hay confirmación de rendimiento, video, mandos, audio ni persistencia en PS2 física.
+La prueba aislada no usó el arranque normal, la presentación de SDL, los archivos externos, el sonido ni los mandos físicos. La ISO se abrió correctamente en PCSX2 2.8.2 y el emulador ejecutó el ELF incluido. Después, la BIOS libre provocó una excepción R3000A del IOP antes de que apareciera el menú. Por eso, el arranque de la ISO y la ejecución del ELF sí funcionaron en el emulador, aunque el juego todavía no llegó a ser jugable en esa prueba. Play! 0.70 también se cerró antes del menú. Queda pendiente comprobar la causa con una BIOS de consola. No hay confirmación de rendimiento, video, mandos, audio ni persistencia en PS2 física.
 
 Proyecto no oficial. Incluye componentes de Nestopia, SDL2, Dear ImGui, PS2SDK y gsKit. Las licencias y los créditos se incluyen en el paquete.
