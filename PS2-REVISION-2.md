@@ -4,6 +4,12 @@ Esta revisión corrige la asignación de mandos, el inicio del cooperativo y la 
 
 La ROM no forma parte del repositorio ni de la release. Para compilar y ejecutar el port, consultá [la guía de PS2](ps2/README.md).
 
+## Descargas
+
+- [Paquete PS2 con ELF y documentación](https://github.com/galopiepoli/adventure-island-DELUXE/raw/refs/heads/main/ps2/releases/v2.1.1-ps2-r2/AdventureIslandDeluxe-PS2-r2.zip)
+- [Archivo de código fuente](https://github.com/galopiepoli/adventure-island-DELUXE/raw/refs/heads/main/ps2/releases/v2.1.1-ps2-r2/AdventureIslandDeluxe-PS2-r2-Fuente.zip)
+- [ELF individual](https://github.com/galopiepoli/adventure-island-DELUXE/raw/refs/heads/main/ps2/DELUXE.ELF)
+
 ## Verificaciones
 
 - 62.900 cuadros comparados con la referencia en Linux, incluidos ciclos, RAM, píxeles y audio.
