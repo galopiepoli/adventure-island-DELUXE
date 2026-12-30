@@ -268,6 +268,9 @@ namespace Nes
 			oam.secondary = 0;
 			oam.corrupt = Oam::NO_CORRUPTION;
 			oam.visible = oam.output;
+			#ifdef AID_PS2
+			oam.rowBegin = 256;
+			#endif
 			oam.mask = 0;
 			ResetOam2Address();
 
@@ -2018,6 +2021,65 @@ namespace Nes
 			while (buffer != oam.buffered);
 		}
 
+		#ifdef AID_PS2
+		// Cache only sprite priority, never the background, mask or final colour.
+		// A register write can change those at any visible dot.
+		void Ppu::PrepareSpriteRow(uint start)
+		{
+			oam.rowBegin = start;
+			std::memset(oam.row + start, 0, 256 - start);
+			for (const Oam::Output* s=oam.visible; s != oam.output; )
+			{
+				--s;
+				uint x = start + s->counter;
+				const uint flags = s->palette | (s->behind ? 32 : 0) | (s->zero ? 64 : 0);
+				for (uint i=s->shift; i<8 && x<256; ++i,++x)
+					if (s->pixels[i])
+						oam.row[x] = flags | s->pixels[i];
+			}
+		}
+
+		// Account for dots rendered since the last fetch or mid-line blank.
+		void Ppu::AdvanceSprites(uint stop)
+		{
+			if (oam.rowBegin >= 256)
+				return;
+			const uint dots = stop - oam.rowBegin;
+			for (Oam::Output* s=oam.output; s != oam.visible; ++s)
+			{
+				if (dots > s->counter)
+					s->shift = NST_MIN(8U,s->shift + dots - s->counter);
+				s->counter = s->counter > dots ? s->counter - dots : 0;
+			}
+			oam.rowBegin = 256;
+		}
+
+		NST_FORCE_INLINE void Ppu::RenderPixel()
+		{
+			const uint dot = cycles.hClock++;
+			uint pixel = tiles.pixels[(dot + scroll.xFine) & 15] & tiles.mask;
+			if (oam.visible != oam.output)
+			{
+				if (oam.rowBegin == 256)
+					PrepareSpriteRow(dot);
+				const uint sprite = oam.row[dot];
+				if (sprite & oam.mask)
+				{
+					if ((sprite & 64) && (pixel & 3) && dot != 255)
+						regs.status |= Regs::STATUS_SP_ZERO_HIT;
+					if (!(sprite & 32) || !(pixel & 3))
+						pixel = sprite & 31;
+				}
+			}
+			*output.target++ = output.palette[pixel];
+		}
+
+		NST_SINGLE_CALL void Ppu::RenderPixel255()
+		{
+			RenderPixel();
+			AdvanceSprites(256);
+		}
+		#else
 		NST_FORCE_INLINE void Ppu::RenderPixel()
 		{
 			uint pixel = tiles.pixels[(cycles.hClock++ + scroll.xFine) & 15] & tiles.mask;
@@ -2088,6 +2150,8 @@ namespace Nes
 			Video::Screen::Pixel* const NST_RESTRICT target = output.target++;
 			*target = output.palette[pixel];
 		}
+
+		#endif
 
 		NST_NO_INLINE void Ppu::Run()
 		{
@@ -3915,6 +3979,9 @@ namespace Nes
 						const uint hClock = NST_MIN(cycles.count,256);
 						NST_ASSERT( i < hClock );
 
+						#ifdef AID_PS2
+						AdvanceSprites(i);
+						#endif
 						/* The counters keep running with rendering off - it is only
 						 * the shifting that stops - so a brief blank in the middle of
 						 * a line still leaves a sprite drawn at its own X.

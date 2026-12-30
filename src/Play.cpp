@@ -286,6 +286,15 @@ struct App {
         until = SDL_GetTicks() + 3500;
     }
     bool save(const fs::path &path, string data, string ok = "") {
+#ifdef AID_PS2
+        if (!saveConsoleFile(path, data)) {
+            toast("No se pudo guardar. Revisá la tarjeta o el dispositivo.");
+            return false;
+        }
+        if (!ok.empty())
+            toast(ok);
+        return true;
+#else
         try {
             saveFile(path, data);
             if (!ok.empty())
@@ -295,8 +304,14 @@ struct App {
             toast("Error al guardar. " + string(e.what()));
             return false;
         }
+#endif
     }
     void connect() {
+        if (binding >= 9) {
+            auto *target = deviceFor(mapping);
+            if (!target || !SDL_JoystickGetAttached(target))
+                binding = -1;
+        }
         if (joy && !SDL_JoystickGetAttached(joy)) {
             SDL_JoystickClose(joy);
             joy = nullptr;
@@ -334,6 +349,7 @@ struct App {
         if (present(dir / "settings.ini"))
             try {
                 cfg = Config::load(dir / "settings.ini");
+                savedConfig = cfg.encode();
             } catch (...) {
                 toast("Ajustes inválidos. Se usan los predeterminados.");
             }
@@ -358,8 +374,11 @@ struct App {
             full();
 #endif
     }
+    string savedConfig;
     void persist() {
-        save(dir / "settings.ini", cfg.encode());
+        const auto data = cfg.encode();
+        if (data != savedConfig && save(dir / "settings.ini", data))
+            savedConfig = data;
         if (dirty)
             dirty = !save(dir / "taller.aic", packText(pack));
     }
@@ -405,6 +424,7 @@ struct App {
 #endif
         game = std::make_unique<Game>(rom);
         game->begin(q);
+        pauseHeld[0] = pauseHeld[1] = false;
         ahead.reset();
         track = -1;
         scene = Play;
@@ -487,20 +507,33 @@ struct App {
     }
     bool held(int code, int player = 0) {
         auto joy = deviceFor(player);
-        if (!joy)
+        if (!joy || code < 0)
             return false;
         if (code < 256)
-            return SDL_JoystickGetButton(joy, code);
+            return code < SDL_JoystickNumButtons(joy) && SDL_JoystickGetButton(joy, code);
         if (code < 512)
-            return SDL_JoystickGetHat(joy, 0) & (code - 256);
-        return SDL_JoystickGetAxis(joy, (code - 512) / 2) * (code % 2 ? 1 : -1) > 16000;
+            return SDL_JoystickNumHats(joy) > 0 && (SDL_JoystickGetHat(joy, 0) & (code - 256));
+        int index = (code - 512) / 2;
+        return index < SDL_JoystickNumAxes(joy) &&
+               SDL_JoystickGetAxis(joy, index) * (code % 2 ? 1 : -1) > 16000;
     }
     int input(int player = 0) {
         int mask = 0;
-        auto keys = SDL_GetKeyboardState(nullptr);
-        for (int i = 0; i < 8; i++)
-            if (keys[keysFor(player)[i]] || held(padFor(player)[i], player))
+#ifndef AID_PS2
+        int count = 0;
+        auto keys = SDL_GetKeyboardState(&count);
+#endif
+        for (int i = 0; i < 8; i++) {
+#ifndef AID_PS2
+            int key = keysFor(player)[i];
+            if (keys && key > 0 && key < count && keys[key]) {
                 mask |= 1 << i;
+                continue;
+            }
+#endif
+            if (held(padFor(player)[i], player))
+                mask |= 1 << i;
+        }
 #ifdef __ANDROID__
         for (auto &touch : touches)
             mask |= touch.second & 255;
@@ -518,6 +551,8 @@ struct App {
         return mask;
     }
     void bind(int code) {
+        if (binding < 0 || binding >= 18 || code < 0 || code >= 1024)
+            return;
         auto &a = binding < 9 ? keysFor(mapping) : padFor(mapping);
 #ifndef __ANDROID__
         if (binding < 9) {
@@ -534,9 +569,11 @@ struct App {
             a[binding % 9] = code;
         binding = -1;
 #ifdef AID_PS2
+        // Commit once on leaving Controls, outside SDL's event pump.
         waitRelease = true;
-#endif
+#else
         persist();
+#endif
     }
     void event(SDL_Event &e) {
 #ifdef __ANDROID__
@@ -612,10 +649,12 @@ struct App {
             else if (binding >= 9 && isPad(mapping)) {
                 if (e.type == SDL_JOYBUTTONDOWN)
                     bind(e.jbutton.button);
+#ifndef AID_PS2
                 if (e.type == SDL_JOYAXISMOTION && std::abs(int(e.jaxis.value)) > 23500)
                     bind(512 + e.jaxis.axis * 2 + (e.jaxis.value > 0));
                 if (e.type == SDL_JOYHATMOTION && !e.jhat.hat && e.jhat.value)
                     bind(256 + e.jhat.value);
+#endif
             }
             return;
         }
@@ -724,6 +763,10 @@ struct App {
             SDL_CreateTexture(renderer, gameFormat, SDL_TEXTUREACCESS_STREAMING, 256, 240);
         if (!cover || !wideTexture || !editorTexture)
             throw std::runtime_error(SDL_GetError());
+#ifdef AID_PS2
+        for (auto *texture : {screen, wideTexture, cover, editorTexture})
+            SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
+#endif
         SDL_UpdateTexture(cover, nullptr, pixels.data(), 1024);
         ocean = pixels[0];
 #ifndef AID_PS2
@@ -771,10 +814,27 @@ struct App {
         return true;
     }
     void drawGame() {
-        game->render(pixels.data());
-        bool wide = cfg.aspect == 1 && landscapeFrame();
-        if (!wide)
-            SDL_UpdateTexture(screen, nullptr, pixels.data(), 1024);
+        bool wide = false;
+#ifdef AID_PS2
+        // Write straight into the GS upload buffer on a tightly packed surface.
+        void *dst = nullptr;
+        int pitch = 0;
+        bool direct = false;
+        if (cfg.aspect != 1 && SDL_LockTexture(screen, nullptr, &dst, &pitch) == 0) {
+            if (pitch == 256 * 4) {
+                game->render(static_cast<std::uint32_t *>(dst));
+                direct = true;
+            }
+            SDL_UnlockTexture(screen);
+        }
+        if (!direct)
+#endif
+        {
+            game->render(pixels.data());
+            wide = cfg.aspect == 1 && landscapeFrame();
+            if (!wide)
+                SDL_UpdateTexture(screen, nullptr, pixels.data(), 1024);
+        }
         float ratio = wide ? 16.f / 9 : cfg.aspect == 2 ? 256.f / 240 : 4.f / 3;
 #ifdef AID_PS2
         ratio *= 15.f / 14;
@@ -1097,7 +1157,8 @@ struct App {
             heading("CONTROLES");
 #endif
             auto joy = deviceFor(mapping);
-            label(joy ? string("Joystick   /   ") + SDL_JoystickName(joy)
+            const char *name = joy ? SDL_JoystickName(joy) : nullptr;
+            label(joy ? string("Joystick   /   ") + (name ? name : "Mando")
                       : "Conectá un joystick para asignar sus botones o ejes.",
                   muted);
             const char *actions[] = {"Saltar", "Correr / atacar", "Select",  "Start",       "Arriba",
@@ -1112,16 +1173,34 @@ struct App {
                     binding = i;
                 same();
 #endif
+                ui::BeginDisabled(!joy);
                 if (button(padName(padFor(mapping)[i]) + "##p", 0, 34))
                     binding = i + 9;
+                ui::EndDisabled();
                 ui::PopID();
             }
             gap();
             if (button("Restablecer controles", 300)) {
-                cfg.keys = Config{}.keys;
                 padFor(mapping) = Config{}.pad;
+#ifndef AID_PS2
+                // Keep the other player's keys, swapping only conflicting defaults.
+                const Config defaults{};
+                auto &keys = keysFor(mapping);
 #ifndef __ANDROID__
-                cfg.keys2 = Config{}.keys2;
+                const auto &target = mapping ? defaults.keys2 : defaults.keys;
+                auto &other = keysFor(!mapping);
+                for (int i = 0; i < 9; ++i) {
+                    auto it = std::find(other.begin(), other.end(), target[i]);
+                    if (it != other.end())
+                        std::swap(*it, keys[i]);
+                    it = std::find(keys.begin(), keys.end(), target[i]);
+                    if (it != keys.end())
+                        std::swap(*it, keys[i]);
+                    keys[i] = target[i];
+                }
+#else
+                keys = defaults.keys;
+#endif
 #endif
             }
             same();
@@ -2473,7 +2552,7 @@ static int play(bool test, string rom) {
             a.tick(test ? (a.mode == Rush ? 0 : 128) : a.input());
         if (a.scene == Play || a.scene == Pause)
             a.drawGame();
-        else
+        else if (a.scene != Home)
             background();
         a.menu();
 #ifdef AID_PS2

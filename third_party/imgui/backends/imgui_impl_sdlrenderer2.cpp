@@ -36,6 +36,9 @@
 #include "imgui.h"
 #ifndef IMGUI_DISABLE
 #include "imgui_impl_sdlrenderer2.h"
+#ifdef __PS2__
+#include "../../../ps2/GsColor.hpp"
+#endif
 #include <stdint.h>     // intptr_t
 
 // Clang warnings with -Weverything
@@ -164,6 +167,17 @@ void ImGui_ImplSDLRenderer2_RenderDrawData(ImDrawData* draw_data, SDL_Renderer* 
         const ImDrawList* draw_list = draw_data->CmdLists[n];
         const ImDrawVert* vtx_buffer = draw_list->VtxBuffer.Data;
         const ImDrawIdx* idx_buffer = draw_list->IdxBuffer.Data;
+#ifdef __PS2__
+        // All Deluxe draw commands use textures, including the font atlas.
+        // Convert once per vertex. Leave ImGui's own vertices untouched.
+        static ImVector<SDL_Color> gs_colors;
+        gs_colors.resize(draw_list->VtxBuffer.Size);
+        for (int i = 0; i < gs_colors.Size; ++i)
+        {
+            const ImU32 c = deluxe::gsTint(vtx_buffer[i].col);
+            SDL_memcpy(&gs_colors[i], &c, sizeof(c));
+        }
+#endif
 
         for (int cmd_i = 0; cmd_i < draw_list->CmdBuffer.Size; cmd_i++)
         {
@@ -209,7 +223,11 @@ void ImGui_ImplSDLRenderer2_RenderDrawData(ImDrawData* draw_data, SDL_Renderer* 
                 SDL_Texture* tex = (SDL_Texture*)pcmd->GetTexID();
                 SDL_RenderGeometryRaw(renderer, tex,
                     xy, (int)sizeof(ImDrawVert),
+#ifdef __PS2__
+                    gs_colors.Data + pcmd->VtxOffset, (int)sizeof(SDL_Color),
+#else
                     color, (int)sizeof(ImDrawVert),
+#endif
                     uv, (int)sizeof(ImDrawVert),
                     draw_list->VtxBuffer.Size - pcmd->VtxOffset,
                     idx_buffer + pcmd->IdxOffset, pcmd->ElemCount, sizeof(ImDrawIdx));

@@ -219,6 +219,10 @@ namespace Nes
 			NST_FORCE_INLINE  void FetchOam2Object(byte* NST_RESTRICT) const;
 			NST_SINGLE_CALL void PreLoadTiles();
 			NST_SINGLE_CALL void LoadTiles();
+			#ifdef AID_PS2
+			void PrepareSpriteRow(uint);
+			void AdvanceSprites(uint);
+			#endif
 			NST_FORCE_INLINE void RenderPixel();
 			NST_SINGLE_CALL void RenderPixel255();
 			NST_NO_INLINE void Run();
@@ -380,6 +384,10 @@ namespace Nes
 				byte buffer[MAX_LINE_SPRITES*4];
 
 				Output output[MAX_LINE_SPRITES];
+				#ifdef AID_PS2
+				byte row[256];
+				uint rowBegin = 256;
+				#endif
 			};
 
 			struct NameTable

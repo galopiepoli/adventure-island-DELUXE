@@ -1,10 +1,15 @@
 # Adventure Island Deluxe para PlayStation 2
 
-**Versión experimental · Galo Nicolas Piepoli Thierry**
+**Revisión 2 experimental · Galo Nicolas Piepoli Thierry**
 
 El port usa el código de Deluxe 2.1.0, revisión bb2f84b, y se compila para el Emotion Engine de PS2. Incluye los modos individual y cooperativo local, campaña, Boss Rush, selector desbloqueable, taller, campañas personalizadas, tres partidas y Deluxe Settings.
 
-**Estado de la prueba.** El motor pasó cuatro pruebas en PCSX2 con una compilación de diagnóstico. El ELF de distribución todavía no llegó al menú en el entorno de prueba. Falta verificar la ejecución con una BIOS de consola y en hardware real. No se midió la velocidad de juego en consola.
+## Cambios de esta revisión
+
+- Se puede reasignar cada mando sin que un movimiento del stick cambie el botón seleccionado. La desconexión que SDL notifique durante una asignación cancela la captura.
+- Los ajustes se escriben al salir de la pantalla de controles y solo si cambiaron. Las escrituras en PS2 ya no dependen de renombrar archivos en la tarjeta. Si fallan, el juego muestra un aviso y conserva los ajustes en memoria.
+- Se mantiene la paleta Original Hardware de FBX. Se corrigió la modulación de texturas en el Graphics Synthesizer para que el blanco de la interfaz respete la intensidad original del juego. Las skins de J1 y J2 se conservan.
+- El motor calcula la prioridad de los sprites por línea y mantiene la máscara y la colisión del sprite cero por píxel. En 4:3 y píxel nativo se puede dibujar directamente en el búfer de la textura. Esto evita una copia de 245.760 bytes por cuadro cuando la textura está almacenada sin relleno.
 
 ## Preparar la carpeta
 
@@ -91,17 +96,14 @@ El resultado queda en `build/ps2/DELUXE.ELF`. La traducción del código 6502 se
 
 ### Pruebas y límites
 
-En Linux se compararon 14.500 fotogramas contra la referencia, incluidos ciclos, RAM, salida de la PPU y muestras de audio. También pasaron las suites de Deluxe, cooperativo, las ocho batallas de Boss Rush y la prueba de interfaz con dos mandos virtuales a 640 × 448.
+En Linux se compararon 62.900 fotogramas contra la referencia, incluidos ciclos, RAM, salida de la PPU y muestras de audio. También pasaron las suites de Deluxe, cooperativo, las ocho batallas de Boss Rush y la prueba de interfaz con dos mandos virtuales a 640 × 448.
 
-En PCSX2 2.8.2 con Game Center PS2 BIOS 0.1.1, el diagnóstico usó el motor R5900 con datos en memoria y entradas automáticas. Se comparó una suma acumulada de un píxel cada 31 por fotograma contra el mismo recorrido en Linux.
+La prueba del menú recorre la activación de J2, el inicio de campaña y la pausa con el segundo mando. También cubre intercambio de botones, movimiento accidental de los ejes, cancelación, desconexión y fallo de escritura. Se repitió con AddressSanitizer y UndefinedBehaviorSanitizer en la interfaz, el juego y la PPU.
 
-| Recorrido | Fotogramas | Resultado en ambas plataformas |
-| --- | ---: | --- |
-| Campaña individual | 300 | c626a174 |
-| Cooperativo | 300 | 7a9bc30d |
-| Primer jefe en cooperativo | 398 | 1124d260 |
-| Nivel de 60 pantallas | 300 | 419dd4f3 |
+En cuatro recorridos de 4.000 cuadros del escenario 1 en Linux, la mediana del tiempo de CPU en espacio de usuario bajó de 1,98 s a 1,81 s. La prueba usó el perfil AID_PS2, con salida raw descartada, sin presentar video ni reproducir audio. El rendimiento en consola queda por medir.
 
-La prueba aislada no usó el arranque normal, la presentación de SDL, los archivos externos, el sonido ni los mandos físicos. La ISO se abrió correctamente en PCSX2 2.8.2 y el emulador ejecutó el ELF incluido. Después, la BIOS libre provocó una excepción R3000A del IOP antes de que apareciera el menú. Por eso, el arranque de la ISO y la ejecución del ELF sí funcionaron en el emulador, aunque el juego todavía no llegó a ser jugable en esa prueba. Play! 0.70 también se cerró antes del menú. Queda pendiente comprobar la causa con una BIOS de consola. No hay confirmación de rendimiento, video, mandos, audio ni persistencia en PS2 física.
+En PCSX2 2.8.2 con Game Center PS2 BIOS 0.1.1, la ISO de diagnóstico ejecutó la interfaz en el R5900 emulado, procesó dos reasignaciones y abrió el menú de equipo. Al cabo de 220 cuadros, la partida informó que estaba activa con dos jugadores. Los recorridos de 300 cuadros produjeron las sumas de píxeles esperadas, `c626a174` en individual y `7a9bc30d` en cooperativo.
+
+Esta prueba aislada usó datos en memoria y entradas automáticas. En la prueba separada de la ISO de distribución de esta revisión, PCSX2 cargó y ejecutó el ELF. Con la BIOS libre se produjo una excepción R3000A del IOP antes del menú (`PC 0x08c0e188`). No se pudo aislar la causa. Falta confirmar el recorrido completo con una BIOS de consola, mandos reales, audio, colores en pantalla y tarjeta de memoria. No se probó en PS2 física.
 
 Proyecto no oficial. Incluye componentes de Nestopia, SDL2, Dear ImGui, PS2SDK y gsKit. Las licencias y los créditos se incluyen en el paquete.

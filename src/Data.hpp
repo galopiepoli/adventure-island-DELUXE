@@ -1,6 +1,7 @@
 #pragma once
 #include "Deluxe.hpp"
 #include <filesystem>
+#include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -29,7 +30,28 @@ inline void finish(std::istream &in) {
     in >> std::ws;
     require(in.eof());
 }
+#ifdef AID_PS2
+// Memory cards and HostFS do not necessarily implement rename. Stage the
+// full payload first and keep the staged copy if the final write fails.
+inline bool saveConsoleFile(const fs::path &path, const string &data) {
+    auto write = [&](const char *name) {
+        auto *file = std::fopen(name, "wb");
+        if (!file)
+            return false;
+        bool ok = std::fwrite(data.data(), 1, data.size(), file) == data.size();
+        return std::fclose(file) == 0 && ok;
+    };
+    const string tmp = path.string() + ".tmp";
+    if (!write(tmp.c_str()) || !write(path.c_str()))
+        return false;
+    std::remove(tmp.c_str());
+    return true;
+}
+#endif
 inline void saveFile(fs::path path, const string &data) {
+#ifdef AID_PS2
+    require(saveConsoleFile(path, data));
+#else
     fs::path temp = path;
     temp += ".tmp";
     std::ofstream file(temp, std::ios::binary | std::ios::trunc);
@@ -37,18 +59,6 @@ inline void saveFile(fs::path path, const string &data) {
     file.close();
     if (!file)
         throw std::runtime_error("Error al escribir " + path.u8string());
-#ifdef AID_PS2
-    // Some host: implementations support writes but not rename.
-    std::error_code ec;
-    fs::rename(temp, path, ec);
-    if (ec) {
-        std::ofstream direct(path, std::ios::binary | std::ios::trunc);
-        direct << data;
-        direct.close();
-        require(bool(direct));
-        fs::remove(temp, ec);
-    }
-#else
     fs::rename(temp, path);
 #endif
 }
