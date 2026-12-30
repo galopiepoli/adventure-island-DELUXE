@@ -1,8 +1,14 @@
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__PS2__)
 #define SDL_MAIN_HANDLED
 #endif
 #define NOMINMAX
 #include <SDL.h>
+#ifdef __PS2__
+#include <debug.h>
+#endif
+#ifdef AID_PS2
+#include "fonts.hpp"
+#endif
 #include "Game.hpp"
 #include "Data.hpp"
 #include "imgui.h"
@@ -33,6 +39,13 @@ constexpr Color ink = IM_COL32(10, 24, 51, 255), paper = IM_COL32(255, 248, 216,
                 blue = IM_COL32(36, 86, 123, 255), coral = IM_COL32(255, 121, 102, 255);
 static ImFont *small, *big;
 static float W, H;
+#ifdef AID_PS2
+constexpr auto gameFormat = SDL_PIXELFORMAT_ABGR8888;
+constexpr int sampleDiv = 4;
+#else
+constexpr auto gameFormat = SDL_PIXELFORMAT_ARGB8888;
+constexpr int sampleDiv = 1;
+#endif
 static string stage(int n) {
     return to_string(1 + n / 4) + "-" + to_string(1 + n % 4);
 }
@@ -140,6 +153,11 @@ static void background() {
     band(653, H, ink);
 }
 static string padName(int code) {
+#ifdef AID_PS2
+    static const char *names[] = {"SELECT","L3","R3","START","Arriba","Derecha","Abajo","Izquierda",
+                                  "L2","R2","L1","R1","Triángulo","Círculo","X","Cuadrado"};
+    if (code >= 0 && code < 16) return names[code];
+#endif
     if (code < 256)
         return "Botón " + to_string(code + 1);
     if (code >= 512)
@@ -259,6 +277,9 @@ struct App {
     bool preview = true;
     char filename[1024] = "Mi campaña";
     std::vector<fs::path> files;
+#ifdef AID_PS2
+#include "../ps2/Pad.inc"
+#endif
     fs::path slotPath(int i) { return dir / ("partida" + to_string(i + 1) + ".sav"); }
     void toast(string s) {
         notice = s;
@@ -297,33 +318,45 @@ struct App {
 #endif
     }
     void full() { SDL_SetWindowFullscreen(window, cfg.full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0); }
+    bool present(const fs::path &path) {
+#ifdef AID_PS2
+        // host: may support open even when the stat RPC is unavailable.
+        return bool(std::ifstream(path, std::ios::binary));
+#else
+        return fs::exists(path);
+#endif
+    }
     void load() {
-        game = std::make_unique<Game>(rom);
+        if (!game) game = std::make_unique<Game>(rom);
+#ifndef __PS2__
         fs::create_directories(dir);
-        if (fs::exists(dir / "settings.ini"))
+#endif
+        if (present(dir / "settings.ini"))
             try {
                 cfg = Config::load(dir / "settings.ini");
             } catch (...) {
                 toast("Ajustes inválidos. Se usan los predeterminados.");
             }
-        unlocked = fs::exists(dir / "victoria.dat");
+        unlocked = present(dir / "victoria.dat");
         for (int i = 0; i < 3; i++)
-            if (fs::exists(slotPath(i)))
+            if (present(slotPath(i)))
                 try {
                     slots[i] = progressFile(slotPath(i));
                     unlocked |= slots[i]->stage == 32;
                 } catch (...) {
                     toast("No se pudo leer la partida " + to_string(i + 1));
                 }
-        if (fs::exists(dir / "taller.aic"))
+        if (present(dir / "taller.aic"))
             try {
                 pack = readPack(dir / "taller.aic");
             } catch (...) {
                 toast("No se pudo recuperar el taller.");
             }
         connect();
+#ifndef AID_PS2
         if (cfg.full)
             full();
+#endif
     }
     void persist() {
         save(dir / "settings.ini", cfg.encode());
@@ -365,6 +398,11 @@ struct App {
             if (!p->lives && q.rules.lives)
                 q.start.lives = q.rules.lives;
         }
+#ifdef AID_PS2
+        ahead.reset();
+        iconGame.reset();
+        game.reset();
+#endif
         game = std::make_unique<Game>(rom);
         game->begin(q);
         ahead.reset();
@@ -467,6 +505,12 @@ struct App {
         for (auto &touch : touches)
             mask |= touch.second & 255;
 #endif
+#ifdef AID_PS2
+        auto pad = deviceFor(player);
+        int x = axis(pad, 0), y = axis(pad, 1);
+        if (!(mask & 192)) mask |= x < -16000 ? 64 : x > 16000 ? 128 : 0;
+        if (!(mask & 48)) mask |= y < -16000 ? 16 : y > 16000 ? 32 : 0;
+#endif
         if ((mask & 48) == 48)
             mask &= ~48;
         if ((mask & 192) == 192)
@@ -489,6 +533,9 @@ struct App {
         else
             a[binding % 9] = code;
         binding = -1;
+#ifdef AID_PS2
+        waitRelease = true;
+#endif
         persist();
     }
     void event(SDL_Event &e) {
@@ -670,16 +717,18 @@ struct App {
         for (int i = 0; i <= 300; i++)
             original->step(0);
         original->render(pixels.data());
-        cover = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 256, 240);
+        cover = SDL_CreateTexture(renderer, gameFormat, SDL_TEXTUREACCESS_STATIC, 256, 240);
         wideTexture =
-            SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 342, 240);
+            SDL_CreateTexture(renderer, gameFormat, SDL_TEXTUREACCESS_STREAMING, 342, 240);
         editorTexture =
-            SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 256, 240);
+            SDL_CreateTexture(renderer, gameFormat, SDL_TEXTUREACCESS_STREAMING, 256, 240);
         if (!cover || !wideTexture || !editorTexture)
             throw std::runtime_error(SDL_GetError());
         SDL_UpdateTexture(cover, nullptr, pixels.data(), 1024);
         ocean = pixels[0];
+#ifndef AID_PS2
         ocean = (ocean & 0xff00ff00) | ((ocean >> 16) & 255) | ((ocean & 255) << 16);
+#endif
     }
     Color ocean = ink;
     bool landscapeFrame() {
@@ -707,6 +756,9 @@ struct App {
             auto &r = ahead->cpu.GetRam();
             int remain = target - (int(r[0x3a]) * 256 + r[6] - 256);
             ahead->scrollSpeed = std::clamp(remain, 0, 3);
+#ifdef AID_PS2
+            if (ahead->active) r[5] &= ~16; // The side strips only read nametables.
+#endif
             ahead->step(0);
             if (ahead->active && r[0x2e] && ahead->camera.x >= c.limit)
                 break;
@@ -724,7 +776,12 @@ struct App {
         if (!wide)
             SDL_UpdateTexture(screen, nullptr, pixels.data(), 1024);
         float ratio = wide ? 16.f / 9 : cfg.aspect == 2 ? 256.f / 240 : 4.f / 3;
+#ifdef AID_PS2
+        ratio *= 15.f / 14;
+        float w = std::min(H * ratio, W) * .94f, h = w / ratio;
+#else
         float w = std::min(H * ratio, W), h = w / ratio;
+#endif
         V a{(W - w) / 2, (H - h) / 2};
         auto d = ui::GetBackgroundDrawList();
         d->AddImage((ImTextureID)(intptr_t)(wide ? wideTexture : screen), a, {a.x + w, a.y + h});
@@ -774,6 +831,9 @@ struct App {
             d->AddImage((ImTextureID)(intptr_t)cover, {x - 256, y + 592}, {x + 256, y + 652},
                         {0, 181.f / 240}, {1, 211.f / 240});
             middle(666, small, paper, "Galo Nicolas Piepoli Thierry");
+#ifdef AID_PS2
+            middle(702, ui::GetFont(), ink, "Cruceta o stick  Mover     X  Elegir     Círculo  Volver");
+#endif
             ui::PushStyleColor(ImGuiCol_WindowBg, ocean);
             ui::PushStyleColor(ImGuiCol_Border, ocean);
             panel("##menu", x - 304, y + 309, 608, 282);
@@ -927,13 +987,21 @@ struct App {
                       "256 x 240   Píxel cuadrado\0");
             ui::SliderInt("Volumen", &cfg.volume, 0, 100, "%d %%", ImGuiSliderFlags_AlwaysClamp);
             ui::PopItemWidth();
+#ifdef AID_PS2
+            label("PS2   /   Triángulo pausa   ·   Círculo vuelve", muted);
+#else
             bool f = cfg.full;
             if (ui::Checkbox("Pantalla completa   (F11)", &f)) {
                 cfg.full = f;
                 full();
             }
+#endif
 #ifndef __ANDROID__
+#ifdef AID_PS2
+            if (button("Mandos DualShock 2", 279)) {
+#else
             if (button("Teclado y mandos", 279)) {
+#endif
                 mapping = 0;
                 scene = Controls;
             }
@@ -1008,7 +1076,7 @@ struct App {
             label("Vidas y energía compartidas. Avancen juntos para mover la cámara.", paper);
             ui::Checkbox("Fuego amigo   /   Los proyectiles pueden dañar al compañero", &cfg.friendly);
             ui::Checkbox("Asignar el primer mando a J2 y el segundo a J1", &cfg.swapPads);
-            label("Podés cambiar las teclas y los botones en Deluxe Settings.", muted);
+            label("Podés configurar los controles en Deluxe Settings.", muted);
             gap();
             if (button("Guardar y volver", 0, 46, true))
                 back();
@@ -1039,15 +1107,17 @@ struct App {
                 ui::PushID(i);
                 label(actions[i]);
                 ui::SameLine(208);
+#ifndef AID_PS2
                 if (button(string(SDL_GetScancodeName(SDL_Scancode(keysFor(mapping)[i]))) + "##k", 220, 34))
                     binding = i;
                 same();
+#endif
                 if (button(padName(padFor(mapping)[i]) + "##p", 0, 34))
                     binding = i + 9;
                 ui::PopID();
             }
             gap();
-            if (button("Restablecer teclados y mando", 300)) {
+            if (button("Restablecer controles", 300)) {
                 cfg.keys = Config{}.keys;
                 padFor(mapping) = Config{}.pad;
 #ifndef __ANDROID__
@@ -1058,10 +1128,14 @@ struct App {
             if (button("Guardar y volver", 0, 38, true))
                 back();
             ui::EndDisabled();
+#ifdef AID_PS2
+            label(binding >= 0 ? "Pulsá un botón del mando elegido." : "X para reasignar. Círculo para volver.",mint);
+#else
             label(binding >= 0 ? (binding < 9 ? "Pulsá una tecla. Esc cancela. F5 y F11 están reservadas."
                                               : "Mové el eje o pulsá el botón. Esc cancela.")
                                : "Esc abre el menú. Las asignaciones repetidas se intercambian.",
                   mint);
+#endif
             break;
         }
         case Pause:
@@ -1168,8 +1242,8 @@ struct App {
     void refresh() {
         files.clear();
         std::error_code ec;
-        for (auto &e : fs::directory_iterator(dir, ec)) {
-            auto p = e.path();
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            auto p = it->path();
             if (p.filename() != "taller.aic" && (p.extension() == ".ail" || p.extension() == ".aic"))
                 files.push_back(p);
         }
@@ -1184,7 +1258,7 @@ struct App {
         fs::path p;
         for (int n = 0; n < 10000; n++) {
             p = dir / fs::u8path(s + (n ? " (" + to_string(n) + ")" : "") + (all ? ".aic" : ".ail"));
-            if (!fs::exists(p)) {
+            if (!present(p)) {
                 bool saved = save(p, packText(all ? pack : Pack{pack[current]}),
                                   "Guardado en " + p.filename().u8string());
                 refresh();
@@ -1201,23 +1275,33 @@ struct App {
     void library() {
         panel("##library", (W - 820) / 2, (H - 620) / 2, 820, 620);
         heading("ARCHIVOS");
+#ifdef AID_PS2
+        label("Elegí un nombre para exportar o escribí un archivo con su extensión.", muted);
+        if (button(string(filename) + "##file")) editName(2,filename);
+#else
         label("Nombre para exportar o ruta completa para importar", muted);
         ui::SetNextItemWidth(-1);
         ui::InputText("##path", filename, sizeof filename);
+#endif
         if (button("Exportar nivel  .ail", 238))
             exportFile(false);
         same();
         if (button("Exportar campaña  .aic", 264, 38, true))
             exportFile(true);
         same();
+#ifdef AID_PS2
+        if (button("Importar nombre"))
+            importPack(dir / filename);
+#else
         if (button("Importar ruta"))
             importPack(fs::u8path(filename));
+#endif
 #ifdef __ANDROID__
         if (button("Elegir archivo del teléfono"))
             androidCall("requestPack");
 #endif
         gap();
-        label("Hacé clic en un archivo para añadirlo al final de la lista.", mint);
+        label("Elegí un archivo para añadirlo al final de la lista.", mint);
         ui::BeginChild("list", {0, 205}, ImGuiChildFlags_Borders);
         for (int i = 0; i < int(files.size()); i++) {
             ui::PushID(i);
@@ -1226,12 +1310,18 @@ struct App {
             ui::PopID();
         }
         if (files.empty())
+#ifdef AID_PS2
+            label("Copiá los archivos .ail y .aic a esta carpeta o importalos por nombre.", muted);
+#else
             label("También podés arrastrar un .ail o .aic a la ventana.", muted);
+#endif
         ui::EndChild();
         ui::TextWrapped("%s", dir.u8string().c_str());
+#ifndef AID_PS2
         if (button("Copiar ruta de la carpeta", 310))
             SDL_SetClipboardText(dir.u8string().c_str());
         same();
+#endif
         if (button("Actualizar", 160))
             refresh();
         same();
@@ -1241,12 +1331,36 @@ struct App {
     // Build the palette from the supplied game at run time. Subtract a frame
     // without the spawn so the editor never needs a distributed sprite sheet.
     std::array<SDL_Texture *, std::size(palette)> icons{};
-    std::vector<decltype(pixels)> clean = std::vector<decltype(pixels)>(6);
+    std::vector<decltype(pixels)> clean;
+#ifdef AID_PS2
+    Level iconLevel;
+    std::unique_ptr<Game> iconGame;
+    int iconFrame = 0;
+#endif
     std::array<int, std::size(palette)> iconY{};
     int scan = 0;
     void nextIcon() {
         if (scan >= int(icons.size()))
             return;
+        if (clean.empty()) clean.resize(6);
+#ifdef AID_PS2
+        // Yield between small batches so that the pointer keeps responding.
+        if (!iconGame) {
+            iconLevel.objects[14] = palette[scan].id;
+            iconGame = std::make_unique<Game>(rom);
+            Run q;
+            q.level = &iconLevel;
+            q.rules.drain = 0;
+            iconGame->begin(q);
+            iconFrame = 0;
+        }
+        auto &g = iconGame;
+        for (int step = 0; step < 3; ++step) {
+            g->step((iconFrame % 12 < 5 ? 2 : 0) | 128);
+            ++iconFrame;
+            if (iconFrame < 81 || (iconFrame - 81) % 4) continue;
+            int j = (iconFrame - 81) / 4;
+#else
         Level l;
         l.objects[14] = palette[scan].id;
         auto g = std::make_unique<Game>(rom);
@@ -1259,8 +1373,10 @@ struct App {
         for (int j = 0; j < 6; j++) {
             for (int k = 0; k < 4; k++)
                 g->step(((77 + j * 4 + k) % 12 < 5 ? 2 : 0) | 128);
+#endif
             if (!scan) {
                 g->render(clean[j].data());
+                if (j == 5) break;
                 continue;
             }
             g->render(pixels.data());
@@ -1299,7 +1415,7 @@ struct App {
                     }
                 }
             if (right - left >= 6 && right - left < 50 && bottom - top < 48) {
-                auto t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC,
+                auto t = SDL_CreateTexture(renderer, gameFormat, SDL_TEXTUREACCESS_STATIC,
                                            right - left + 1, bottom - top + 1);
                 if (t) {
                     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
@@ -1307,10 +1423,21 @@ struct App {
                     icons[scan] = t;
                     iconY[scan] = (top + bottom) / 2;
                 }
+#ifdef AID_PS2
+                iconFrame = 101;
+#endif
                 break;
             }
+#ifdef AID_PS2
+            if (j == 5) break;
+#endif
         }
+#ifdef AID_PS2
+        if (iconFrame < 101) return;
+        iconGame.reset();
+#endif
         ++scan;
+        if (scan == int(icons.size())) std::vector<decltype(pixels)>().swap(clean);
     }
     void icon(int index, float x, float y, float size) {
         if (auto t = icons[index]) {
@@ -1351,7 +1478,13 @@ struct App {
                 break;
         }
         g->render(pixels.data());
-        SDL_UpdateTexture(target, nullptr, pixels.data(), 1024);
+        // Keep the full playable preview. Only the terrain swatches are reduced.
+        int div = sample ? sampleDiv : 1;
+        if (div > 1)
+            for (int y = 0; y < 240 / div; ++y)
+                for (int x = 0; x < 256 / div; ++x)
+                    pixels[y*(256/div) + x] = pixels[(y*256+x)*div];
+        SDL_UpdateTexture(target, nullptr, pixels.data(), 1024 / div);
     }
     int piece(int id) const {
         for (int i = 1; i < int(icons.size()); ++i)
@@ -1421,7 +1554,11 @@ struct App {
         at(18, 645);
         label("Pantalla " + to_string(page + 1) + " / " + to_string(l.pages), gold);
         at(208, 645);
+#ifdef AID_PS2
+        label("L1 / R1  Página     Cuadrado  Borrar     L2 / R2  Deshacer y rehacer", muted);
+#else
         label("Rueda para recorrer   ·   Clic derecho para borrar", muted);
+#endif
     }
     void paint(Level &l) {
         if (preview) {
@@ -1611,8 +1748,8 @@ struct App {
                 int b = choices[terrainFirst + i];
                 auto &t = tiles[b];
                 if (!t && !built) {
-                    t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
-                                          256, 240);
+                    t = SDL_CreateTexture(renderer, gameFormat, SDL_TEXTUREACCESS_STREAMING,
+                                          256 / sampleDiv, 240 / sampleDiv);
                     if (t) {
                         Level sample;
                         sample.base = l.base;
@@ -1775,7 +1912,11 @@ struct App {
             ui::Checkbox("Mostrar grilla", &grid);
         }
         at(808, 608);
+#ifdef AID_PS2
+        if (button("Probar desde aquí   START", 276, 48, true)) {
+#else
         if (button("Probar desde aquí   F5", 276, 48, true)) {
+#endif
             persist();
             launch(Single, current, nullptr, page * 2);
         }
@@ -1798,6 +1939,9 @@ struct App {
         at(18, 22);
         label("TALLER", gold, big);
         at(192, 14);
+#ifdef AID_PS2
+        if (button(l.name+"##name",270,39)) editName(1,l.name);
+#else
         char buf[49]{};
         std::strncpy(buf, l.name.c_str(), 48);
         ui::SetNextItemWidth(270);
@@ -1805,6 +1949,7 @@ struct App {
             l.name = buf;
             dirty = true;
         }
+#endif
         at(478, 12);
         if (button("Guardar", 123, 40)) {
             dirty = true;
@@ -1954,11 +2099,11 @@ static void checkSessions(App &a) {
     }
     require(a.scene == Finish && a.round == 7 && a.won == 85);
     if (!a.joy) {
-        int device = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 2, 10, 1);
+        int device = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 4, 16, 1);
         require(device >= 0);
         a.connect();
         require(a.joy);
-        SDL_JoystickSetVirtualButton(a.joy, 0, 1);
+        SDL_JoystickSetVirtualButton(a.joy, a.cfg.pad[0], 1);
         SDL_JoystickSetVirtualAxis(a.joy, 0, 26000);
         SDL_JoystickUpdate();
         require((a.input() & 129) == 129);
@@ -1967,13 +2112,13 @@ static void checkSessions(App &a) {
     }
 #ifndef __ANDROID__
     if (!a.joy && !a.joy2) {
-        int one = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 2, 10, 1);
-        int two = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 2, 10, 1);
+        int one = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 4, 16, 1);
+        int two = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 4, 16, 1);
         a.connect();
         require(a.joy && a.joy2);
         a.cfg.coop = true;
-        SDL_JoystickSetVirtualButton(a.joy, 0, 1);
-        SDL_JoystickSetVirtualButton(a.joy2, 1, 1);
+        SDL_JoystickSetVirtualButton(a.joy, a.cfg.pad[0], 1);
+        SDL_JoystickSetVirtualButton(a.joy2, a.cfg.pad2[1], 1);
         SDL_JoystickUpdate();
         require(a.input() == 1 && a.input(1) == 2);
         a.cfg.swapPads = true;
@@ -2001,6 +2146,20 @@ static void checkSessions(App &a) {
 static void setup() {
     auto &io = ui::GetIO();
     io.IniFilename = nullptr;
+#ifdef AID_PS2
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+    io.ConfigInputTrickleEventQueue = false;
+    ui::GetStyle().MouseCursorScale = 1.3f;
+    io.Fonts->TexDesiredWidth = 512;
+    auto font = [&](const char *name, float size) {
+        ImFontConfig config;
+        config.FontDataOwnedByAtlas = false;
+        config.OversampleH = config.OversampleV = 1;
+        bool normal = name[0]=='A';
+        return io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(normal?Atkinson:PressStart2P),
+            normal?sizeof Atkinson:sizeof PressStart2P,size,&config);
+    };
+#else
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     char *path = SDL_GetBasePath();
     string root = path ? path : "./";
@@ -2030,6 +2189,7 @@ static void setup() {
         return f;
 #endif
     };
+#endif
     font("Atkinson", 20);
     small = font("PressStart2P", 14);
     big = font("PressStart2P", 23);
@@ -2042,7 +2202,13 @@ static void setup() {
     s.FrameRounding = 5;
     s.GrabRounding = 4;
     s.WindowBorderSize = 2;
+#ifdef AID_PS2
+    s.AntiAliasedLines = s.AntiAliasedFill = false;
+    s.FrameRounding = s.WindowRounding = s.GrabRounding = 0;
+    s.ScrollbarSize = 18;
+#else
     s.ScrollbarSize = 12;
+#endif
     auto set = [&](int i, Color c) { s.Colors[i] = ui::ColorConvertU32ToFloat4(c); };
     set(ImGuiCol_WindowBg, ink);
     set(ImGuiCol_PopupBg, ink);
@@ -2065,6 +2231,9 @@ static void capture(SDL_Renderer *r, string name) {
     SDL_SaveBMP(s, (name + ".bmp").c_str());
     SDL_FreeSurface(s);
 }
+#ifdef AID_PS2
+#include "../ps2/Boot.inc"
+#endif
 static int play(bool test, string rom) {
     SDL_SetMainReady();
 #ifdef __ANDROID__
@@ -2073,26 +2242,44 @@ static int play(bool test, string rom) {
 #endif
     if (test)
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#ifdef __PS2__
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_JOYSTICK))
+#else
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER))
+#endif
         throw std::runtime_error(SDL_GetError());
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+#ifdef AID_PS2
+    auto win = SDL_CreateWindow("Adventure Island Deluxe",0,0,test?1120:640,test?700:448,SDL_WINDOW_SHOWN);
+#else
     auto win =
         SDL_CreateWindow("Adventure Island Deluxe", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1120, 700,
                          SDL_WINDOW_RESIZABLE | (test ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN));
+#endif
     if (!win)
         throw std::runtime_error(SDL_GetError());
+#ifndef AID_PS2
     SDL_SetWindowMinimumSize(win, 800, 500);
+#endif
     auto r = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED);
     if (!r)
         r = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
     if (!r)
         throw std::runtime_error(SDL_GetError());
-    auto tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 256, 240);
+    auto tex = SDL_CreateTexture(r, gameFormat, SDL_TEXTUREACCESS_STREAMING, 256, 240);
     if (!tex)
         throw std::runtime_error(SDL_GetError());
     std::unique_ptr<App> app(new App{win, r, tex});
     auto &a = *app;
+    ui::CreateContext();
+    setup();
+    ImGui_ImplSDL2_InitForSDLRenderer(win, r);
+    ImGui_ImplSDLRenderer2_Init(r);
     a.rom = rom;
+#ifdef AID_PS2
+    if (!test && !mountGame(a,rom)) return 0;
+    if (!test) ui::GetIO().Fonts->ClearTexData();
+#endif
     SDL_AudioSpec spec{};
     spec.freq = Game::rate;
     spec.format = AUDIO_S16SYS;
@@ -2106,6 +2293,7 @@ static int play(bool test, string rom) {
         a.toast("Audio no disponible");
     if (test)
         a.dir = fs::temp_directory_path() / ("aid-test-" + to_string(SDL_GetPerformanceCounter()));
+#ifndef AID_PS2
     else {
         auto dir = SDL_GetPrefPath("GaloPiepoli", "AdventureIslandDeluxe");
         if (!dir)
@@ -2113,12 +2301,9 @@ static int play(bool test, string rom) {
         a.dir = fs::u8path(dir);
         SDL_free(dir);
     }
+#endif
     a.load();
     a.loadCover();
-    ui::CreateContext();
-    setup();
-    ImGui_ImplSDL2_InitForSDLRenderer(win, r);
-    ImGui_ImplSDLRenderer2_Init(r);
     auto &io = ui::GetIO();
     double hz = SDL_GetPerformanceFrequency(), next = SDL_GetPerformanceCounter();
     const Scene tests[] = {Home,  Slots,   Settings,    Controls, Boss,  Editor,
@@ -2128,6 +2313,9 @@ static int play(bool test, string rom) {
         int w, h;
         SDL_GetRendererOutputSize(r, &w, &h);
         float scale = std::max(0.1f, std::min(w / 1120.f, h / 700.f));
+#ifdef AID_PS2
+        if (!test) scale = std::min(w / 1184.f, h / 750.f);
+#endif
         W = w / scale;
         H = h / scale;
         SDL_Event e;
@@ -2229,10 +2417,14 @@ static int play(bool test, string rom) {
         ImGui_ImplSDL2_NewFrame();
         io.DisplaySize = {W, H};
         io.DisplayFramebufferScale = {1, 1};
+#ifdef AID_PS2
+        if (!test) a.padUI(io);
+#else
         int mx, my;
         SDL_GetMouseState(&mx, &my);
         if (SDL_GetMouseFocus() == win)
             io.AddMousePosEvent(mx / scale, my / scale);
+#endif
         if (test && frame >= 555 && frame <= 571) {
             io.ConfigInputTrickleEventQueue = false;
             auto place = [&](int x, int y, int button, bool down) {
@@ -2284,6 +2476,10 @@ static int play(bool test, string rom) {
         else
             background();
         a.menu();
+#ifdef AID_PS2
+        if (a.scene != Play && a.scene != Pause) a.ahead.reset();
+        if (a.typing) a.namePanel();
+#endif
 #ifdef __ANDROID__
         if (a.scene == Play)
             a.touchOverlay();
@@ -2346,12 +2542,21 @@ static int play(bool test, string rom) {
     return 0;
 }
 int main(int argc, char **argv) {
+#ifdef __PS2__
+    constexpr bool test = false;
+#else
     bool test = argc > 1 && string(argv[1]) == "--test";
+#endif
     string rom;
     if (test) {
         if (auto s = std::getenv("ROM_PATH"))
             rom = s;
-    } else if (argc > 1)
+    }
+#ifdef AID_PS2
+    else if (argc > 0 && argv[0])
+        rom = argv[0];
+#else
+    else if (argc > 1)
         rom = argv[1];
 #ifdef __ANDROID__
     else {
@@ -2377,13 +2582,20 @@ int main(int argc, char **argv) {
         std::getline(std::cin, rom);
     }
 #endif
+#endif
     int status = 1;
     try {
         status = play(test, rom);
     } catch (const std::exception &ex) {
         std::cerr << ex.what() << std::endl;
+#ifdef __PS2__
+        init_scr();
+        scr_printf("Adventure Island Deluxe\n%s\n", ex.what());
+        SDL_Delay(9000);
+#else
         if (!test)
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Adventure Island Deluxe", ex.what(), nullptr);
+#endif
     }
     SDL_Quit();
     return status;

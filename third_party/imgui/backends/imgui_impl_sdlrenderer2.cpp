@@ -190,6 +190,11 @@ void ImGui_ImplSDLRenderer2_RenderDrawData(ImDrawData* draw_data, SDL_Renderer* 
                     continue;
 
                 SDL_Rect r = { (int)(clip_min.x), (int)(clip_min.y), (int)(clip_max.x - clip_min.x), (int)(clip_max.y - clip_min.y) };
+#ifdef __PS2__
+                // gsKit's SDL backend modifies the queued viewport in-place when clipping.
+                SDL_RenderFlush(renderer);
+                SDL_RenderSetViewport(renderer, nullptr);
+#endif
                 SDL_RenderSetClipRect(renderer, &r);
 
                 const float* xy = (const float*)(const void*)((const char*)(vtx_buffer + pcmd->VtxOffset) + offsetof(ImDrawVert, pos));

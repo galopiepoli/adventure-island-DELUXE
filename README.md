@@ -4,6 +4,8 @@
 
 Windows x64 y Linux x64 admiten uno o dos jugadores. Android es individual.
 
+La [versión experimental de PlayStation 2](ps2/README.md) incluye instrucciones para DualShock 2, carga de la ROM, compilación y estado de las pruebas.
+
 [Descargar para Windows, Linux y Android](https://github.com/galopiepoli/adventure-island-DELUXE/releases/latest) · [Guía de Android](android/README.md)
 
 Para jugar necesitás tu copia de `Adventure Island Classic (Europe).nes`. La ROM se selecciona al iniciar.

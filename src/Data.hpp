@@ -37,7 +37,20 @@ inline void saveFile(fs::path path, const string &data) {
     file.close();
     if (!file)
         throw std::runtime_error("Error al escribir " + path.u8string());
+#ifdef AID_PS2
+    // Some host: implementations support writes but not rename.
+    std::error_code ec;
+    fs::rename(temp, path, ec);
+    if (ec) {
+        std::ofstream direct(path, std::ios::binary | std::ios::trunc);
+        direct << data;
+        direct.close();
+        require(bool(direct));
+        fs::remove(temp, ec);
+    }
+#else
     fs::rename(temp, path);
+#endif
 }
 inline string serialize(const Progress &p) {
     std::ostringstream out;
@@ -126,7 +139,11 @@ struct Config {
     Rules normal, rush{3, 11, 2, 1, 2};
     // SDL scancodes and raw joystick buttons, axes and hat.
     std::array<int, 9> keys{27, 29, 43, 40, 82, 81, 80, 79, 19};
+#ifdef AID_PS2
+    std::array<int, 9> pad{14, 15, 0, 3, 4, 6, 7, 5, 12};
+#else
     std::array<int, 9> pad{0, 1, 6, 7, 514, 515, 512, 513, 4};
+#endif
 #ifndef __ANDROID__
     bool coop = false, friendly = false, swapPads = false;
     std::array<int, 2> skin{0, 1};

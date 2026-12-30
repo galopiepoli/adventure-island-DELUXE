@@ -16,11 +16,13 @@ namespace Nes::Core {
 Sound::Output::Locker Sound::Output::lockCallback;
 Sound::Output::Unlocker Sound::Output::unlockCallback;
 
-Game::Game(const std::string &romPath) : ppu(cpu) {
+static std::vector<byte> readCartridge(const std::string &romPath) {
     std::ifstream input(std::filesystem::u8path(romPath), std::ios::binary);
     if (!input)
         throw std::runtime_error("No se pudo abrir la ROM: " + romPath);
-    std::vector<byte> rom((std::istreambuf_iterator<char>(input)), {});
+    std::vector<byte> rom(65553);
+    input.read(reinterpret_cast<char *>(rom.data()), rom.size());
+    rom.resize(input.gcount());
     static const byte header[] = {0x4e, 0x45, 0x53, 0x1a, 0x02, 0x04, 0x31, 0x00,
                                   0x00, 0x00, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00};
     if (rom.size() != 65552 || !std::equal(header, header + 16, rom.begin()))
@@ -33,6 +35,16 @@ Game::Game(const std::string &romPath) : ppu(cpu) {
     if (!std::equal(digest, digest + 5, expected))
         throw std::runtime_error(
             "ROM incompatible. Se requiere Adventure Island Classic (Europe).nes sin modificar.");
+    return rom;
+}
+
+Game::Game(const std::string &romPath) : ppu(cpu) {
+#ifdef AID_PS2
+    // Only cache after validation. A failed initialization can be retried.
+    static const auto rom = readCartridge(romPath);
+#else
+    const auto rom = readCartridge(romPath);
+#endif
     std::copy_n(rom.begin() + 16, 32768, program.begin());
     std::copy_n(rom.begin() + 32784, 32768, graphics.begin());
     cpu.SetModel(CPU_RP2A07);
@@ -86,11 +98,19 @@ void Game::step(unsigned input) {
     count = sound.length[0];
 }
 
-std::uint32_t Game::color(unsigned c) {
-    static const byte rgb[64][3] = {
+// PS2 gsKit textures use RGBA byte order. Convert once in the constant palette.
+constexpr std::uint32_t textureColor(std::uint32_t c) {
+#ifdef AID_PS2
+    return (c & 0xff00ff00) | ((c & 255) << 16) | ((c >> 16) & 255);
+#else
+    return c;
+#endif
+}
+static constexpr unsigned char rgbTable[64][3] = {
 #include "palette.inc"
-    };
-    const byte *p = rgb[c & 63];
+};
+constexpr std::uint32_t pixelColor(unsigned c) {
+    const auto *p = rgbTable[c & 63];
     unsigned r = p[0], g = p[1], b = p[2];
     if (c & 64) {
         r = r * 3 / 4;
@@ -105,6 +125,15 @@ std::uint32_t Game::color(unsigned c) {
         g = g * 3 / 4;
     }
     return 0xff000000u | (r << 16) | (g << 8) | b;
+}
+static constexpr auto paletteLut = [] {
+    std::array<std::uint32_t, 512> table{};
+    for (unsigned i = 0; i < table.size(); ++i)
+        table[i] = textureColor(pixelColor(i));
+    return table;
+}();
+std::uint32_t Game::color(unsigned c) {
+    return paletteLut[c & 511];
 }
 void Game::render(std::uint32_t *pixels) {
     auto &src = ppu.GetScreen();
@@ -485,7 +514,7 @@ void Game::drawLives(std::uint32_t *out) const {
             for (int j = 0; j < 7; ++j)
                 for (int i = 0; i < width; ++i)
                     if (rows[j] & (1 << (width - 1 - i)))
-                        out[(y + j + pass) * 256 + x + i - pass] = pass ? 0xff9c2222 : 0xfffffcf6;
+                        out[(y + j + pass) * 256 + x + i - pass] = textureColor(pass ? 0xff9c2222 : 0xfffffcf6);
     };
     auto print = [&](int x, int y) {
         if (!shownLives)

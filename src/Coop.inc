@@ -245,8 +245,9 @@ void Game::drawTeam(std::uint32_t *out) {
                         continue;
                     auto c = color(pal[16 + 4 * (t.attr & 3) + n]);
                     if (skin) {
-                        int light = (3 * ((c >> 16) & 255) + 5 * ((c >> 8) & 255) + (c & 255)) / 9;
-                        c = deluxe::skins[skin].colors[light < 65 ? 0 : light < 155 ? 1 : 2];
+                        auto rgb = textureColor(c);
+                        int light = (3 * ((rgb >> 16) & 255) + 5 * ((rgb >> 8) & 255) + (rgb & 255)) / 9;
+                        c = textureColor(deluxe::skins[skin].colors[light < 65 ? 0 : light < 155 ? 1 : 2]);
                     }
                     out[256 * (t.y + dy) + t.x + dx] = c;
                 }

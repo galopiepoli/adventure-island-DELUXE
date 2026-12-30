@@ -112,6 +112,16 @@ with (out/'Island.cpp').open('w') as f, (out/'listing.txt').open('w') as listing
             param = f', 0x{arg:02X}' if n>1 else ''
             print(f'{p:04X}  {prg[p:p+n].hex(" "):<9} {op:7} {mode:7}'+(f' ${arg:02X}' if n>1 else ''),file=listing)
             emit(f'    case 0x{p:04X}:')
+            if p == 0xb759:
+                # PAL idle loop LDA $0B / BNE $B759. Keep the final iteration
+                # for the normal bus, flag and interrupt polling semantics.
+                emit("""#ifdef AID_PS2
+        if (ram.mem[11] && cycles.count < cycles.round) {
+            const auto loop = cycles.clock[5];
+            const auto n = (cycles.round - cycles.count) / loop;
+            if (n > 1) cycles.count += (n - 1) * loop;
+        }
+#endif""")
             if p in (0xa966,0xa981,0xa6cf,0x82a8,0x80dd,0x80e0,0x87f6,0x8814,0xad06,0x8e8e,0x929e,0x8e91,
                      0x8ed3,0x8ed7,0xc4bb,0x8eda,0x80ef,0x9b57):
                 emit('#ifndef __ANDROID__')
